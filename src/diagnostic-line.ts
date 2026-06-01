@@ -82,13 +82,19 @@ export function createDiagnosticLine() {
     for (const { severity, message: rawMessage, range } of opts) {
       if (!categorizedOpts.has(severity)) continue;
 
+      const { line } = range.start;
+      if (line < 0 || line >= active.document.lineCount) continue;
+
+      const lineEnd = active.document.lineAt(line).range.end;
+      const currentRange = new Range(lineEnd, lineEnd);
+
       let message = rawMessage;
       if (settings.maxLineLength > 0 && message.length > settings.maxLineLength) {
         message = `${message.substring(0, settings.maxLineLength)}...`;
       }
 
       categorizedOpts.get(severity)?.push({
-        range,
+        range: currentRange,
         // \u00a0 = non-breaking space \u2014 prevents VS Code from trimming leading/trailing whitespace
         renderOptions: { after: { contentText: `\u00a0${message}\u00a0` } },
       });
