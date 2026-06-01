@@ -205,6 +205,70 @@ suite("markers-tree — label format", () => {
   });
 });
 
+suite("markers-tree — real bookmark line label", () => {
+  test("bookmark label is 'L<n>: <trimmed text>' once the line text is loaded", async () => {
+    const doc = await vscode.workspace.openTextDocument({
+      content: "line zero\n  bookmark text  \nline two",
+      language: "typescript",
+    });
+    const uri = doc.uri.toString();
+    const provider = createMarkersTreeProvider(() => [{ uri, line: 1 }]);
+
+    const initial = waitForRefresh(provider);
+    provider.setVisible(true);
+    await initial;
+
+    const refreshed = waitForRefresh(provider);
+    provider.refreshBookmarks(uri);
+    await refreshed;
+
+    const [bookmarksSection] = provider.getChildren();
+    const fileItems = provider.getChildren(bookmarksSection);
+    const fileItem = fileItems.find(
+      (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.bookmarkUri === uri,
+    );
+    assert.ok(fileItem, "should have a bookmark file item for the test document");
+
+    const items = provider.getChildren(fileItem);
+    assert.strictEqual(items.length, 1);
+    assert.strictEqual(items[0].label, "L2: bookmark text");
+  });
+});
+
+suite("markers-tree — removeComment", () => {
+  test("removeComment drops the file from the comments section", async () => {
+    const provider = createMarkersTreeProvider(() => []);
+
+    const initial = waitForRefresh(provider);
+    provider.setVisible(true);
+    await initial;
+
+    const doc = await vscode.workspace.openTextDocument({
+      content: "// TODO: implement me",
+      language: "typescript",
+    });
+    const uri = doc.uri.toString();
+
+    const refreshed = waitForRefresh(provider);
+    provider.refreshComments(uri);
+    await refreshed;
+
+    const commentFileUris = () => {
+      const [, commentsSection] = provider.getChildren();
+      return provider
+        .getChildren(commentsSection)
+        .filter((fi): fi is MarkerFileTreeItem => fi.kind === "markerFile")
+        .map((fi) => fi.bookmarkUri);
+    };
+    assert.ok(commentFileUris().includes(uri), "file should be listed before removal");
+
+    const removed = waitForRefresh(provider);
+    provider.removeComment(uri);
+    await removed;
+    assert.ok(!commentFileUris().includes(uri), "file should be gone after removeComment");
+  });
+});
+
 suite("markers-tree — binary file skipping", () => {
   test("refreshComments with binary bytes does not add entry to comments section", async () => {
     const provider = createMarkersTreeProvider(() => []);
