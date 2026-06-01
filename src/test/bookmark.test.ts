@@ -26,6 +26,8 @@ function makeContext() {
 const URI_A = "file:///workspace/a.ts";
 const URI_B = "file:///workspace/b.ts";
 
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 suite("BookmarkManager — toggle", () => {
   test("toggle adds a bookmark on first call", async () => {
     const ctx = makeContext();
@@ -177,6 +179,113 @@ suite("BookmarkManager — navigateNext / navigatePrevious (no active editor)", 
   });
 });
 
+suite("BookmarkManager — persisted state load", () => {
+  test("loads existing bookmarks from workspaceState on creation", () => {
+    const ctx = makeContext();
+    const seeded: Bookmark[] = [
+      { uri: URI_A, line: 2 },
+      { uri: URI_B, line: 9 },
+    ];
+    void ctx.workspaceState.update("inline-markers.bookmarks", seeded);
+
+    const mgr = createBookmarkManager(ctx, () => {});
+    assert.deepStrictEqual(mgr.getBookmarks(), seeded);
+    // the per-uri index is rebuilt from the loaded state
+    assert.ok(mgr.getBookmarkedLines(vscode.Uri.parse(URI_A)).has(2));
+    assert.ok(mgr.getBookmarkedLines(vscode.Uri.parse(URI_B)).has(9));
+    mgr.dispose();
+  });
+
+  test("defaults to an empty list when nothing is persisted", () => {
+    const ctx = makeContext();
+    const mgr = createBookmarkManager(ctx, () => {});
+    assert.deepStrictEqual(mgr.getBookmarks(), []);
+    mgr.dispose();
+  });
+});
+
+suite("BookmarkManager — navigation with active editor", () => {
+  // Opens a fresh in-memory document as the active editor; navigate* reads
+  // window.activeTextEditor and jumps via window.showTextDocument(uri, {selection}).
+  async function openActive(lineCount: number) {
+    const content = Array.from({ length: lineCount }, (_, i) => `line ${i}`).join("\n");
+    const doc = await vscode.workspace.openTextDocument({ content, language: "typescript" });
+    const editor = await vscode.window.showTextDocument(doc);
+    return { doc, editor };
+  }
+
+  function setCursor(editor: vscode.TextEditor, line: number) {
+    editor.selection = new vscode.Selection(line, 0, line, 0);
+  }
+
+  async function activeLine(): Promise<number> {
+    // jump() fires showTextDocument without awaiting, so give the selection a tick to apply
+    await wait(150);
+    return vscode.window.activeTextEditor!.selection.active.line;
+  }
+
+  test("navigateNext jumps to the first bookmark below the cursor", async () => {
+    const ctx = makeContext();
+    const mgr = createBookmarkManager(ctx, () => {});
+    const { doc, editor } = await openActive(10);
+    const uri = doc.uri.toString();
+    await mgr.toggle(uri, 2);
+    await mgr.toggle(uri, 5);
+    await mgr.toggle(uri, 8);
+
+    setCursor(editor, 0);
+    mgr.navigateNext();
+    assert.strictEqual(await activeLine(), 2);
+
+    setCursor(editor, 2);
+    mgr.navigateNext();
+    assert.strictEqual(await activeLine(), 5);
+    mgr.dispose();
+  });
+
+  test("navigateNext wraps to the first bookmark when past the last", async () => {
+    const ctx = makeContext();
+    const mgr = createBookmarkManager(ctx, () => {});
+    const { doc, editor } = await openActive(10);
+    const uri = doc.uri.toString();
+    await mgr.toggle(uri, 2);
+    await mgr.toggle(uri, 8);
+
+    setCursor(editor, 8);
+    mgr.navigateNext();
+    assert.strictEqual(await activeLine(), 2);
+    mgr.dispose();
+  });
+
+  test("navigatePrevious jumps to the first bookmark above the cursor", async () => {
+    const ctx = makeContext();
+    const mgr = createBookmarkManager(ctx, () => {});
+    const { doc, editor } = await openActive(10);
+    const uri = doc.uri.toString();
+    await mgr.toggle(uri, 2);
+    await mgr.toggle(uri, 8);
+
+    setCursor(editor, 9);
+    mgr.navigatePrevious();
+    assert.strictEqual(await activeLine(), 8);
+    mgr.dispose();
+  });
+
+  test("navigatePrevious wraps to the last bookmark when above the first", async () => {
+    const ctx = makeContext();
+    const mgr = createBookmarkManager(ctx, () => {});
+    const { doc, editor } = await openActive(10);
+    const uri = doc.uri.toString();
+    await mgr.toggle(uri, 2);
+    await mgr.toggle(uri, 8);
+
+    setCursor(editor, 0);
+    mgr.navigatePrevious();
+    assert.strictEqual(await activeLine(), 8);
+    mgr.dispose();
+  });
+});
+
 suite("BookmarkManager — API surface", () => {
   test("createBookmarkManager returns expected API surface", () => {
     const ctx = makeContext();
@@ -230,8 +339,6 @@ function makeChangeEvent(uriStr: string, changes: ContentChange[]) {
 function insertChange(line: number, text: string): ContentChange {
   return { range: { start: { line }, end: { line } }, text };
 }
-
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 suite("BookmarkManager — shiftBookmarks tree notification", () => {
   test("notifies onChanged for the uri when an insertion shifts a bookmark", async () => {
