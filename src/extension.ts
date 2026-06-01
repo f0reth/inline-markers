@@ -104,11 +104,12 @@ export function activate(context: ExtensionContext) {
     lineOptions.length = 0;
 
     for (const d of diagnostics) {
-      if (!bookmarkedLines.has(d.range.start.line)) {
+      const { line } = d.range.start;
+      if (!bookmarkedLines.has(line)) {
         severityMap.get(d.severity)?.push({ range: d.range, hoverMessage: d.message });
       }
-      if (diagLineEnabled) {
-        const lineEnd = editor.document.lineAt(d.range.start.line).range.end;
+      if (diagLineEnabled && line >= 0 && line < editor.document.lineCount) {
+        const lineEnd = editor.document.lineAt(line).range.end;
         lineOptions.push({
           severity: d.severity,
           message: d.message,
