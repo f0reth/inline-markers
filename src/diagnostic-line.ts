@@ -2,7 +2,6 @@ import {
   DecorationOptions,
   DecorationRangeBehavior,
   DiagnosticSeverity,
-  Disposable,
   Range,
   TextEditorDecorationType,
   Uri,
@@ -27,7 +26,6 @@ export interface IDiagnosticLineSettings {
 export function createDiagnosticLine() {
   const lineDecorators = new Map<DiagnosticSeverity, TextEditorDecorationType>();
   const lineOpts = new Map<string, ILineOptions[]>();
-  const disposables: Disposable[] = [];
   let settings: IDiagnosticLineSettings = {
     showLine: false,
     errorLabelBg: "#d32f2f88",
@@ -36,9 +34,6 @@ export function createDiagnosticLine() {
     warnFontColor: "#000000",
     maxLineLength: 0,
   };
-
-  const defaultDecoration = window.createTextEditorDecorationType({});
-  disposables.push(defaultDecoration);
 
   const categorizedOpts = new Map<DiagnosticSeverity, DecorationOptions[]>();
 
@@ -61,7 +56,6 @@ export function createDiagnosticLine() {
 
     lineDecorators.set(DiagnosticSeverity.Error, errorDeco);
     lineDecorators.set(DiagnosticSeverity.Warning, warnDeco);
-    disposables.push(errorDeco, warnDeco);
 
     categorizedOpts.clear();
     for (const k of lineDecorators.keys()) categorizedOpts.set(k, []);
@@ -110,7 +104,7 @@ export function createDiagnosticLine() {
   }
 
   function dispose() {
-    for (const d of disposables) d.dispose();
+    for (const d of lineDecorators.values()) d.dispose();
     lineDecorators.clear();
     lineOpts.clear();
   }
