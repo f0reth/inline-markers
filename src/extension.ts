@@ -1,19 +1,9 @@
-import {
-  DecorationOptions,
-  DiagnosticSeverity,
-  ExtensionContext,
-  Range,
-  TextEditor,
-  TextEditorDecorationType,
-  commands,
-  languages,
-  window,
-  workspace,
-} from "vscode";
+import { ExtensionContext, commands, languages, window, workspace } from "vscode";
 
 import { createBookmarkManager } from "./bookmark";
 import { createBetterComments } from "./comments";
-import { DiagnosticCollapseMode, ILineOptions, createDiagnosticLine } from "./diagnostic-line";
+import { DiagnosticCollapseMode, createDiagnosticLine } from "./diagnostic-line";
+import { createDiagnosticPipeline } from "./diagnostic-pipeline";
 import { createGutterDecorators } from "./gutter";
 import {
   BookmarkFileTreeItem,
@@ -23,8 +13,6 @@ import {
 import { Bookmark } from "./types";
 
 export let activationDuration = -1;
-
-const EMPTY_DECO_OPTS: DecorationOptions[] = [];
 
 export function activate(context: ExtensionContext) {
   const _activateStart = performance.now();
@@ -56,23 +44,8 @@ export function activate(context: ExtensionContext) {
     }),
   );
 
-  const gutterPairs: [TextEditorDecorationType, DiagnosticSeverity][] = [
-    [gutters.errorGutter, DiagnosticSeverity.Error],
-    [gutters.warnGutter, DiagnosticSeverity.Warning],
-    [gutters.infoGutter, DiagnosticSeverity.Information],
-    [gutters.hintGutter, DiagnosticSeverity.Hint],
-  ];
-
   let gutterEnabled = true;
   let diagLineEnabled = true;
-
-  const severityMap = new Map<DiagnosticSeverity, DecorationOptions[]>([
-    [DiagnosticSeverity.Error, []],
-    [DiagnosticSeverity.Warning, []],
-    [DiagnosticSeverity.Information, []],
-    [DiagnosticSeverity.Hint, []],
-  ]);
-  const lineOptions: ILineOptions[] = [];
 
   function updateSettings() {
     const config = workspace.getConfiguration("inline-markers");
@@ -92,38 +65,17 @@ export function activate(context: ExtensionContext) {
 
   updateSettings();
 
-  function updateDiagnosticsOnly(editor: TextEditor | undefined) {
-    if (!editor) return;
-
-    const diagnostics = languages.getDiagnostics(editor.document.uri);
-    const bookmarkedLines = bookmarkManager.getBookmarkedLines(editor.document.uri);
-    for (const arr of severityMap.values()) arr.length = 0;
-    lineOptions.length = 0;
-
-    for (const d of diagnostics) {
-      const { line } = d.range.start;
-      if (!bookmarkedLines.has(line)) {
-        severityMap.get(d.severity)?.push({ range: d.range, hoverMessage: d.message });
-      }
-      if (diagLineEnabled && line >= 0 && line < editor.document.lineCount) {
-        const lineEnd = editor.document.lineAt(line).range.end;
-        lineOptions.push({
-          severity: d.severity,
-          message: d.message,
-          range: new Range(lineEnd, lineEnd),
-        });
-      }
-    }
-
-    for (const [gutter, severity] of gutterPairs) {
-      editor.setDecorations(gutter, gutterEnabled ? severityMap.get(severity)! : EMPTY_DECO_OPTS);
-    }
-
-    if (diagLineEnabled) {
-      diagLine.updateForTextDocument(editor.document.uri, lineOptions);
-      diagLine.showLineDecoratorForDocument(editor.document.uri);
-    }
-  }
+  const pipeline = createDiagnosticPipeline({
+    gutters,
+    diagLine,
+    better,
+    getBookmarkedLines: (uri) => bookmarkManager.getBookmarkedLines(uri),
+    isGutterEnabled: () => gutterEnabled,
+    isDiagLineEnabled: () => diagLineEnabled,
+    getActiveEditor: () => window.activeTextEditor,
+  });
+  context.subscriptions.push({ dispose: () => pipeline.dispose() });
+  const { updateDiagnosticsOnly, scheduleUpdate, scheduleDiagnosticsUpdate } = pipeline;
 
   onBookmarksChanged = (uri?) => {
     if (uri) markersTreeProvider.refreshBookmarks(uri);
@@ -135,30 +87,6 @@ export function activate(context: ExtensionContext) {
     if (active && (uri === undefined || uri === active.document.uri.toString())) {
       updateDiagnosticsOnly(active);
     }
-  };
-
-  function updateAll(editor: TextEditor | undefined) {
-    if (!editor) return;
-    updateDiagnosticsOnly(editor);
-    better.analyzeDocument(editor.document);
-    better.showForDocument(editor.document.uri);
-  }
-
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let diagTimeout: ReturnType<typeof setTimeout> | undefined;
-
-  const scheduleUpdate = (immediate = false) => {
-    if (timeout) clearTimeout(timeout);
-    if (immediate) {
-      updateAll(window.activeTextEditor);
-      return;
-    }
-    timeout = setTimeout(() => updateAll(window.activeTextEditor), 200);
-  };
-
-  const scheduleDiagnosticsUpdate = () => {
-    if (diagTimeout) clearTimeout(diagTimeout);
-    diagTimeout = setTimeout(() => updateDiagnosticsOnly(window.activeTextEditor), 200);
   };
 
   context.subscriptions.push(
