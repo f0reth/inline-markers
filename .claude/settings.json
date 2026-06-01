@@ -5,9 +5,13 @@
   "permissions": {
     "allow": [
       "Bash(pnpm run *)",
+      "Bash(pnpm test *)",
       "Bash(git add *)",
       "Bash(git commit -m ' *)",
-      "Bash(pnpm test *)",
+      "Bash(git switch *)",
+      "Bash(git commit -m ' *)",
+      "Bash(git merge *)",
+      "Bash(git branch *)",
       "Bash(Get-ChildItem -Recurse .claude/)",
       "Bash(Select-Object FullName)"
     ]

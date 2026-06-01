@@ -1,7 +1,7 @@
 {
   "name": "inline-markers",
   "displayName": "Inline Markers",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "",
   "categories": [
     "Other"
@@ -54,7 +54,8 @@
       "inline-markers": [
         {
           "id": "inline-markers.markers",
-          "name": "Markers"
+          "name": "Markers",
+          "icon": "images/markers-sidebar.svg"
         }
       ]
     },
