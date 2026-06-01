@@ -63,11 +63,14 @@ export function compileMatcher(tags: TagConfig[]): Matcher {
   const innerBranches = tags.map((t) => blockInnerBranch(t.tag)).join("|");
 
   // no ^ anchor — also matches inline comments (e.g. `const x = 1; // TODO: fix`)
+  // the `d` flag exposes capture-group offsets via `.indices`, letting us read the tag token's
+  // exact start instead of re-searching the matched text (which mis-locates symbol tags when
+  // the same char appears in the prefix decoration).
   const singleLine = new RegExp(
     `(?:\\/\\/|#|--|<!--|\\/\\*+)[ \\t*!?]*[ \\t]*(?:${singleBranches})[ \\t]*(.*)`,
-    "ig",
+    "igd",
   );
-  const blockInner = new RegExp(`^[ \\t]*\\*?[ \\t]*(?:${innerBranches})\\s*(.*)`, "gim");
+  const blockInner = new RegExp(`^[ \\t]*\\*?[ \\t]*(?:${innerBranches})\\s*(.*)`, "gimd");
   // outer block frame for /* */ and /** */ (g2 captures the opening delimiter)
   const block = /(^|[ \t])(\/\*\*?)([\s\S]*?)(\*\/)/gm;
 
@@ -98,11 +101,15 @@ function positionAt(lineStarts: number[], offset: number): { line: number; chara
 }
 
 // finds which alternation branch matched: exactly one of groups 1..tagCount is defined.
-function pickTag(m: RegExpExecArray, tagCount: number): { tagIndex: number; tagText: string } {
+// tagStart is the group's start offset within the exec'd string (from the `d` flag's .indices).
+function pickTag(
+  m: RegExpExecArray,
+  tagCount: number,
+): { tagIndex: number; tagText: string; tagStart: number } {
   for (let i = 1; i <= tagCount; i++) {
-    if (m[i] !== undefined) return { tagIndex: i - 1, tagText: m[i] };
+    if (m[i] !== undefined) return { tagIndex: i - 1, tagText: m[i], tagStart: m.indices![i]![0] };
   }
-  return { tagIndex: -1, tagText: "" };
+  return { tagIndex: -1, tagText: "", tagStart: -1 };
 }
 
 function span(lineStarts: number[], from: number, to: number): Position {
@@ -128,9 +135,9 @@ export function scanText(text: string, matcher: Matcher, multiline: boolean): Sc
   slre.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = slre.exec(text)) !== null) {
-    const { tagIndex, tagText } = pickTag(m, tagCount);
+    const { tagIndex, tagText, tagStart } = pickTag(m, tagCount);
     if (tagIndex < 0) continue;
-    const tagOffset = m.index + m[0].indexOf(tagText);
+    const tagOffset = tagStart; // exec runs over the whole text, so this is already absolute
     if (used.has(tagOffset)) continue;
     used.add(tagOffset);
 
@@ -159,11 +166,9 @@ export function scanText(text: string, matcher: Matcher, multiline: boolean): Sc
     innerRe.lastIndex = 0;
     let im: RegExpExecArray | null;
     while ((im = innerRe.exec(inner)) !== null) {
-      const { tagIndex, tagText } = pickTag(im, tagCount);
+      const { tagIndex, tagText, tagStart } = pickTag(im, tagCount);
       if (tagIndex < 0) continue;
-      const tagOffsetInLine = im[0].indexOf(tagText);
-      if (tagOffsetInLine < 0) continue;
-      const tagOffset = baseOffset + im.index + tagOffsetInLine;
+      const tagOffset = baseOffset + tagStart; // tagStart is relative to `inner`
       if (used.has(tagOffset)) continue;
       used.add(tagOffset);
 

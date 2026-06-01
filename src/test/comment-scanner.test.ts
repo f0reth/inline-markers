@@ -128,6 +128,21 @@ suite("comment-scanner — offsets / line index", () => {
     assert.strictEqual(r[0].range.startLine, 1);
     assert.strictEqual(r[0].range.startCharacter, 0);
   });
+
+  test("symbol tag offset is the matched tag, not a duplicate char in the prefix", () => {
+    // the prefix decoration '*' (col 3) must not be mistaken for the real tag '*' (col 5)
+    const r = scan("// * * note");
+    const star = r.find((x) => x.tagIndex === 4)!;
+    assert.strictEqual(star.tagRange.startCharacter, 5);
+    assert.strictEqual(star.message, "note");
+  });
+
+  test("JSDoc leading '*' is not mistaken for the symbol tag", () => {
+    // on line " * * note" the leading decoration '*' (col 1) must not shadow the tag '*' (col 3)
+    const r = scan("/**\n * * note\n */");
+    const star = r.find((x) => x.tagIndex === 4 && x.tagRange.startLine === 1)!;
+    assert.strictEqual(star.tagRange.startCharacter, 3);
+  });
 });
 
 suite("comment-scanner — block comments", () => {
