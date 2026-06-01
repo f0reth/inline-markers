@@ -60,6 +60,13 @@ export function collapseByLine(
   return result;
 }
 
+export function truncateMessage(message: string, maxLineLength: number): string {
+  if (maxLineLength > 0 && message.length > maxLineLength) {
+    return `${message.substring(0, maxLineLength)}...`;
+  }
+  return message;
+}
+
 export function createDiagnosticLine() {
   const lineDecorators = new Map<DiagnosticSeverity, TextEditorDecorationType>();
   const lineOpts = new Map<string, ILineOptions[]>();
@@ -119,10 +126,7 @@ export function createDiagnosticLine() {
       const lineEnd = active.document.lineAt(line).range.end;
       const currentRange = new Range(lineEnd, lineEnd);
 
-      let message = rawMessage;
-      if (settings.maxLineLength > 0 && message.length > settings.maxLineLength) {
-        message = `${message.substring(0, settings.maxLineLength)}...`;
-      }
+      const message = truncateMessage(rawMessage, settings.maxLineLength);
 
       categorizedOpts.get(severity)?.push({
         range: currentRange,
