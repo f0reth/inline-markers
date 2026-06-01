@@ -100,14 +100,14 @@ export function createDiagnosticLine() {
   }
 
   function updateForTextDocument(uri: Uri, opts: ILineOptions[]) {
-    lineOpts.set(uri.path, opts);
+    lineOpts.set(uri.toString(), opts);
   }
 
   function showLineDecoratorForDocument(uri: Uri) {
     if (!settings.showLine) return;
     const active = window.activeTextEditor;
-    const opts = lineOpts.get(uri.path);
-    if (!active || !opts || active.document.uri.path !== uri.path) return;
+    const opts = lineOpts.get(uri.toString());
+    if (!active || !opts || active.document.uri.toString() !== uri.toString()) return;
 
     for (const k of categorizedOpts.keys()) categorizedOpts.set(k, []);
 
@@ -137,7 +137,7 @@ export function createDiagnosticLine() {
   }
 
   function removeForTextDocument(uri: Uri) {
-    lineOpts.delete(uri.path);
+    lineOpts.delete(uri.toString());
   }
 
   function dispose() {

@@ -44,20 +44,20 @@ export function createBetterComments() {
   function analyzeDocument(doc: TextDocument): void {
     if (!matcher) return;
     if (isExcluded(doc.uri.path, excludeRes)) {
-      cache.delete(doc.uri.path);
+      cache.delete(doc.uri.toString());
       return;
     }
-    cache.set(doc.uri.path, scanText(doc.getText(), matcher, multilineComments));
+    cache.set(doc.uri.toString(), scanText(doc.getText(), matcher, multilineComments));
   }
 
   function showForDocument(uri: Uri): void {
     const active = window.activeTextEditor;
-    if (!active || active.document.uri.path !== uri.path) return;
+    if (!active || active.document.uri.toString() !== uri.toString()) return;
 
     for (const arr of perTagOpts) arr.length = 0;
     clearOpts.length = 0;
 
-    const matches = cache.get(uri.path) ?? [];
+    const matches = cache.get(uri.toString()) ?? [];
     for (const m of matches) {
       perTagOpts[m.tagIndex]?.push({ range: toRange(m.range), hoverMessage: m.message });
       clearOpts.push({ range: toRange(m.tagRange) });
@@ -70,7 +70,7 @@ export function createBetterComments() {
   }
 
   function removeForDocument(uri: Uri): void {
-    cache.delete(uri.path);
+    cache.delete(uri.toString());
   }
 
   function disposeDecorators(): void {
@@ -108,7 +108,7 @@ export function createBetterComments() {
   }
 
   function getTagMatches(uri: Uri): ScanMatch[] {
-    return cache.get(uri.path) ?? [];
+    return cache.get(uri.toString()) ?? [];
   }
 
   function dispose(): void {
