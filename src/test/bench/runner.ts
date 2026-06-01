@@ -3,6 +3,7 @@ import { runAllBench } from "./bench-all";
 import { runCommentsBench } from "./bench-comments";
 import { runDiagnosticLineBench } from "./bench-diagnostic-line";
 import { runGutterBench } from "./bench-gutter";
+import { runLoadBench } from "./bench-load";
 import { runPipelineBench } from "./bench-pipeline";
 
 suite("Benchmarks", function () {
@@ -25,5 +26,8 @@ suite("Benchmarks", function () {
   });
   test("pipeline", async () => {
     await runPipelineBench();
+  });
+  test("load", async () => {
+    await runLoadBench();
   });
 });

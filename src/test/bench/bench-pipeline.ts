@@ -1,8 +1,8 @@
 import * as vscode from "vscode";
 
 import { createBetterComments } from "../../comments";
-import { createDiagnosticPipeline } from "../../diagnostic-pipeline";
 import { createDiagnosticLine } from "../../diagnostic-line";
+import { createDiagnosticPipeline } from "../../diagnostic-pipeline";
 import { createGutterDecorators } from "../../gutter";
 import { BenchResult, measure, printResults } from "./utils";
 
