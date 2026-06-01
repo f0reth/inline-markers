@@ -157,7 +157,15 @@ export function activate(context: ExtensionContext) {
       scheduleUpdate(true);
     }),
     workspace.onDidChangeTextDocument((e) => {
-      if (e.document === window.activeTextEditor?.document) scheduleUpdate();
+      if (e.document === window.activeTextEditor?.document) {
+        if (
+          e.contentChanges.length > 0 &&
+          e.contentChanges.every((c) => c.range.isSingleLine && !c.text.includes("\n"))
+        ) {
+          diagLine.showLineDecoratorForDocument(e.document.uri);
+        }
+        scheduleUpdate();
+      }
       void bookmarkManager.shiftBookmarks(e.document.uri.toString(), e);
     }),
     workspace.onDidCloseTextDocument((doc) => {
