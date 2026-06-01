@@ -1,4 +1,6 @@
 import * as assert from "node:assert";
+import * as os from "node:os";
+import * as path from "node:path";
 
 import * as vscode from "vscode";
 
@@ -212,10 +214,7 @@ suite("markers-tree — binary file skipping", () => {
     await initial;
 
     // Write a temporary file with PNG magic bytes so workspace.fs.readFile returns binary data.
-    const tmpUri = vscode.Uri.joinPath(
-      vscode.workspace.workspaceFolders![0].uri,
-      "test-binary.bin",
-    );
+    const tmpUri = vscode.Uri.file(path.join(os.tmpdir(), "test-binary.bin"));
     // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A — invalid UTF-8, no valid text comments
     const binaryContent = new Uint8Array([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
