@@ -1,5 +1,3 @@
-import { TextDecoder } from "node:util";
-
 import {
   Event,
   EventEmitter,
@@ -176,7 +174,6 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
   const onDidChangeTreeData: Event<undefined> = _onDidChangeTreeData.event;
   const commentCache = new Map<string, CommentEntry[]>();
   const lineCache = new Map<string, Map<number, string>>();
-  const decoder = new TextDecoder();
   let _visible = false;
   let _dirty = true;
   let _scanning = false;
@@ -188,7 +185,15 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
     const open = workspace.textDocuments.find((d) => d.uri.toString() === uri);
     if (open) return open.getText();
     try {
-      return decoder.decode(await workspace.fs.readFile(Uri.parse(uri)));
+      const bytes = await workspace.fs.readFile(Uri.parse(uri));
+      if (bytes.length >= 2) {
+        if (bytes[0] === 0xff && bytes[1] === 0xfe)
+          return new TextDecoder("utf-16le").decode(bytes);
+        if (bytes[0] === 0xfe && bytes[1] === 0xff)
+          return new TextDecoder("utf-16be").decode(bytes);
+      }
+      // fatal: true — invalid UTF-8 (binary, Office files, etc.) throws → undefined
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
       return undefined;
     }

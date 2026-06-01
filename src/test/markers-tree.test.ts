@@ -203,6 +203,42 @@ suite("markers-tree — label format", () => {
   });
 });
 
+suite("markers-tree — binary file skipping", () => {
+  test("refreshComments with binary bytes does not add entry to comments section", async () => {
+    const provider = createMarkersTreeProvider(() => []);
+
+    const initial = waitForRefresh(provider);
+    provider.setVisible(true);
+    await initial;
+
+    // Write a temporary file with PNG magic bytes so workspace.fs.readFile returns binary data.
+    const tmpUri = vscode.Uri.joinPath(
+      vscode.workspace.workspaceFolders![0].uri,
+      "test-binary.bin",
+    );
+    // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A — invalid UTF-8, no valid text comments
+    const binaryContent = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    ]);
+    await vscode.workspace.fs.writeFile(tmpUri, binaryContent);
+    try {
+      const uri = tmpUri.toString();
+      const refreshed = waitForRefresh(provider);
+      provider.refreshComments(uri);
+      await refreshed;
+
+      const [, commentsSection] = provider.getChildren();
+      const fileItems = provider.getChildren(commentsSection);
+      const found = fileItems.some(
+        (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.bookmarkUri === uri,
+      );
+      assert.ok(!found, "binary file should not appear in the comments section");
+    } finally {
+      await vscode.workspace.fs.delete(tmpUri);
+    }
+  });
+});
+
 suite("markers-tree — lazy loading", () => {
   test("refresh* when not visible does not fire onDidChangeTreeData", () => {
     const provider = createMarkersTreeProvider(() => []);
