@@ -44,10 +44,6 @@ export function activate(context: ExtensionContext) {
   context.subscriptions.push({ dispose: () => bookmarkManager.dispose() });
 
   const markersTreeProvider = createMarkersTreeProvider(bookmarkManager.getBookmarks);
-  onBookmarksChanged = (uri?) => {
-    if (uri) markersTreeProvider.refreshBookmarks(uri);
-    else markersTreeProvider.refreshBookmarks();
-  };
 
   const markersTreeView = window.createTreeView("inline-markers.markers", {
     treeDataProvider: markersTreeProvider,
@@ -128,6 +124,18 @@ export function activate(context: ExtensionContext) {
       diagLine.showLineDecoratorForDocument(editor.document.uri);
     }
   }
+
+  onBookmarksChanged = (uri?) => {
+    if (uri) markersTreeProvider.refreshBookmarks(uri);
+    else markersTreeProvider.refreshBookmarks();
+
+    // ブックマーク行の診断ガターアイコン抑制を即時に再計算する。
+    // uri 指定なし（全削除）はすべてのファイルが対象なのでアクティブエディタを常に更新する。
+    const active = window.activeTextEditor;
+    if (active && (uri === undefined || uri === active.document.uri.toString())) {
+      updateDiagnosticsOnly(active);
+    }
+  };
 
   function updateAll(editor: TextEditor | undefined) {
     if (!editor) return;
