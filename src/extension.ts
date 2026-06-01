@@ -13,7 +13,7 @@ import {
 
 import { createBookmarkManager } from "./bookmark";
 import { createBetterComments } from "./comments";
-import { ILineOptions, createDiagnosticLine } from "./diagnostic-line";
+import { DiagnosticCollapseMode, ILineOptions, createDiagnosticLine } from "./diagnostic-line";
 import { createGutterDecorators } from "./gutter";
 import {
   BookmarkFileTreeItem,
@@ -89,6 +89,7 @@ export function activate(context: ExtensionContext) {
       errFontColor: config.get("diagnosticLine.errFontColor", "#efefef"),
       warnFontColor: config.get("diagnosticLine.warnFontColor", "#000000"),
       maxLineLength: config.get("diagnosticLine.maxLineLength", 120),
+      collapseMode: config.get<DiagnosticCollapseMode>("diagnosticLine.collapseMode", "concat"),
     });
     better.updateSettingsAndRecreate();
   }

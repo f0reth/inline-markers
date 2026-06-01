@@ -20,6 +20,7 @@ export async function runDiagnosticLineBench() {
     errFontColor: "#efefef",
     warnFontColor: "#000000",
     maxLineLength: 120,
+    collapseMode: "concat",
   });
 
   const lineCount = 10001;

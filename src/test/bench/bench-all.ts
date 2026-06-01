@@ -34,6 +34,7 @@ export async function runAllBench() {
     errFontColor: "#efefef",
     warnFontColor: "#000000",
     maxLineLength: 120,
+    collapseMode: "concat",
   });
 
   const results: BenchResult[] = [];

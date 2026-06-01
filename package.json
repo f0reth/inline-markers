@@ -185,6 +185,15 @@
           "default": 120,
           "description": "Maximum length of diagnostic messages."
         },
+        "inline-markers.diagnosticLine.collapseMode": {
+          "type": "string",
+          "enum": [
+            "concat",
+            "highest"
+          ],
+          "default": "concat",
+          "description": "How to display multiple diagnostics on the same line. 'concat' joins all messages with ' / '; 'highest' shows only the most severe one."
+        },
         "inline-markers.comments.tags": {
           "type": "array",
           "default": [

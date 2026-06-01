@@ -2,7 +2,7 @@ import * as assert from "node:assert";
 
 import * as vscode from "vscode";
 
-import { createDiagnosticLine } from "../diagnostic-line";
+import { collapseByLine, createDiagnosticLine } from "../diagnostic-line";
 
 // Mirrors truncation logic from diagnostic-line.ts for isolated testing
 function truncateMessage(message: string, maxLength: number): string {
@@ -43,6 +43,108 @@ suite("DiagnosticLine — message truncation", () => {
   });
 });
 
+suite("DiagnosticLine — collapseByLine", () => {
+  const range = (line: number) => new vscode.Range(line, 0, line, 5);
+
+  test("single Error on a line passes through unchanged", () => {
+    const result = collapseByLine(
+      [{ severity: vscode.DiagnosticSeverity.Error, message: "boom", range: range(0) }],
+      "concat",
+    );
+    assert.strictEqual(result.size, 1);
+    assert.deepStrictEqual(result.get(0), {
+      severity: vscode.DiagnosticSeverity.Error,
+      message: "boom",
+    });
+  });
+
+  test("concat joins multiple messages on the same line with ' / ' in input order", () => {
+    const result = collapseByLine(
+      [
+        { severity: vscode.DiagnosticSeverity.Error, message: "first", range: range(2) },
+        { severity: vscode.DiagnosticSeverity.Warning, message: "second", range: range(2) },
+      ],
+      "concat",
+    );
+    assert.strictEqual(result.size, 1);
+    assert.deepStrictEqual(result.get(2), {
+      severity: vscode.DiagnosticSeverity.Error,
+      message: "first / second",
+    });
+  });
+
+  test("concat severity is the most severe (Error) even when Warning comes first", () => {
+    const result = collapseByLine(
+      [
+        { severity: vscode.DiagnosticSeverity.Warning, message: "w", range: range(0) },
+        { severity: vscode.DiagnosticSeverity.Error, message: "e", range: range(0) },
+      ],
+      "concat",
+    );
+    assert.deepStrictEqual(result.get(0), {
+      severity: vscode.DiagnosticSeverity.Error,
+      message: "w / e",
+    });
+  });
+
+  test("highest keeps only the first message at the top severity", () => {
+    const result = collapseByLine(
+      [
+        { severity: vscode.DiagnosticSeverity.Warning, message: "w1", range: range(1) },
+        { severity: vscode.DiagnosticSeverity.Error, message: "e1", range: range(1) },
+        { severity: vscode.DiagnosticSeverity.Error, message: "e2", range: range(1) },
+      ],
+      "highest",
+    );
+    assert.deepStrictEqual(result.get(1), {
+      severity: vscode.DiagnosticSeverity.Error,
+      message: "e1",
+    });
+  });
+
+  test("Info and Hint are dropped from the collapse result", () => {
+    const result = collapseByLine(
+      [
+        { severity: vscode.DiagnosticSeverity.Information, message: "i", range: range(0) },
+        { severity: vscode.DiagnosticSeverity.Hint, message: "h", range: range(0) },
+      ],
+      "concat",
+    );
+    assert.strictEqual(result.size, 0);
+  });
+
+  test("Error/Warning collapse drops co-located Info on the same line", () => {
+    const result = collapseByLine(
+      [
+        { severity: vscode.DiagnosticSeverity.Error, message: "e", range: range(0) },
+        { severity: vscode.DiagnosticSeverity.Information, message: "i", range: range(0) },
+      ],
+      "concat",
+    );
+    assert.deepStrictEqual(result.get(0), {
+      severity: vscode.DiagnosticSeverity.Error,
+      message: "e",
+    });
+  });
+
+  test("diagnostics on different lines are kept separate", () => {
+    const result = collapseByLine(
+      [
+        { severity: vscode.DiagnosticSeverity.Error, message: "a", range: range(0) },
+        { severity: vscode.DiagnosticSeverity.Error, message: "b", range: range(3) },
+      ],
+      "concat",
+    );
+    assert.strictEqual(result.size, 2);
+    assert.strictEqual(result.get(0)?.message, "a");
+    assert.strictEqual(result.get(3)?.message, "b");
+  });
+
+  test("empty input yields an empty map", () => {
+    assert.strictEqual(collapseByLine([], "concat").size, 0);
+  });
+});
+
 suite("DiagnosticLine — API", () => {
   test("createDiagnosticLine returns expected API surface", () => {
     const dl = createDiagnosticLine();
@@ -64,6 +166,7 @@ suite("DiagnosticLine — API", () => {
         errFontColor: "#ffffff",
         warnFontColor: "#000000",
         maxLineLength: 0,
+        collapseMode: "concat",
       });
     });
     dl.dispose();
@@ -79,6 +182,7 @@ suite("DiagnosticLine — API", () => {
         errFontColor: "#efefef",
         warnFontColor: "#000000",
         maxLineLength: 50,
+        collapseMode: "concat",
       });
     });
     dl.dispose();
@@ -123,6 +227,7 @@ suite("DiagnosticLine — API", () => {
       errFontColor: "#fff",
       warnFontColor: "#000",
       maxLineLength: 0,
+      collapseMode: "concat",
     });
     const uri = vscode.Uri.file("/test/sample.ts");
     dl.updateForTextDocument(uri, [
@@ -173,6 +278,7 @@ suite("DiagnosticLine — API", () => {
       errFontColor: "#fff",
       warnFontColor: "#000",
       maxLineLength: 0,
+      collapseMode: "concat",
     });
     const uri = vscode.Uri.file("/test/info.ts");
     dl.updateForTextDocument(uri, [
@@ -281,6 +387,7 @@ suite("DiagnosticLine — showLine: false guard", () => {
         errFontColor: "#fff",
         warnFontColor: "#000",
         maxLineLength: 0,
+        collapseMode: "concat",
       });
       dl.updateSettings({
         showLine: false,
@@ -289,6 +396,7 @@ suite("DiagnosticLine — showLine: false guard", () => {
         errFontColor: "#fff",
         warnFontColor: "#000",
         maxLineLength: 0,
+        collapseMode: "concat",
       });
     });
     dl.dispose();
@@ -305,6 +413,7 @@ suite("DiagnosticLine — post-remove behavior", () => {
       errFontColor: "#fff",
       warnFontColor: "#000",
       maxLineLength: 0,
+      collapseMode: "concat",
     });
     const uri = vscode.Uri.file("/test/post-remove.ts");
     dl.updateForTextDocument(uri, [
@@ -328,6 +437,7 @@ suite("DiagnosticLine — post-remove behavior", () => {
       errFontColor: "#fff",
       warnFontColor: "#000",
       maxLineLength: 0,
+      collapseMode: "concat",
     });
     const uri = vscode.Uri.file("/test/never-registered.ts");
     assert.doesNotThrow(() => dl.showLineDecoratorForDocument(uri));
@@ -345,6 +455,7 @@ suite("DiagnosticLine — severity handling", () => {
       errFontColor: "#fff",
       warnFontColor: "#000",
       maxLineLength: 0,
+      collapseMode: "concat",
     });
     const uri = vscode.Uri.file("/test/hint.ts");
     dl.updateForTextDocument(uri, [
@@ -367,6 +478,7 @@ suite("DiagnosticLine — severity handling", () => {
       errFontColor: "#fff",
       warnFontColor: "#000",
       maxLineLength: 0,
+      collapseMode: "concat",
     });
     const uri = vscode.Uri.file("/test/mixed.ts");
     dl.updateForTextDocument(uri, [
@@ -405,6 +517,7 @@ suite("DiagnosticLine — settings transitions", () => {
       errFontColor: "#fff",
       warnFontColor: "#000",
       maxLineLength: 0,
+      collapseMode: "concat" as const,
     };
     assert.doesNotThrow(() => {
       dl.updateSettings({ ...base, showLine: true });
@@ -424,6 +537,7 @@ suite("DiagnosticLine — settings transitions", () => {
         errFontColor: "",
         warnFontColor: "",
         maxLineLength: 0,
+        collapseMode: "concat",
       });
     });
     dl.dispose();

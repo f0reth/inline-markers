@@ -14,6 +14,8 @@ export interface ILineOptions {
   range: Range;
 }
 
+export type DiagnosticCollapseMode = "concat" | "highest";
+
 export interface IDiagnosticLineSettings {
   showLine: boolean;
   errorLabelBg: string;
@@ -21,6 +23,41 @@ export interface IDiagnosticLineSettings {
   errFontColor: string;
   warnFontColor: string;
   maxLineLength: number;
+  collapseMode: DiagnosticCollapseMode;
+}
+
+// Collapse diagnostics to at most one entry per line. Only Error / Warning are
+// considered (the only severities with a renderable decorator); Info / Hint are
+// dropped to preserve current inline behavior.
+export function collapseByLine(
+  opts: ILineOptions[],
+  mode: DiagnosticCollapseMode,
+): Map<number, { severity: DiagnosticSeverity; message: string }> {
+  const byLine = new Map<number, ILineOptions[]>();
+  for (const o of opts) {
+    if (o.severity !== DiagnosticSeverity.Error && o.severity !== DiagnosticSeverity.Warning) {
+      continue;
+    }
+    const { line } = o.range.start;
+    const group = byLine.get(line);
+    if (group) group.push(o);
+    else byLine.set(line, [o]);
+  }
+
+  const result = new Map<number, { severity: DiagnosticSeverity; message: string }>();
+  for (const [line, group] of byLine) {
+    // DiagnosticSeverity: Error=0 < Warning=1. A smaller number is more severe.
+    const topSeverity = group.reduce(
+      (min, o) => (o.severity < min ? o.severity : min),
+      group[0].severity,
+    );
+    const message =
+      mode === "highest"
+        ? group.find((o) => o.severity === topSeverity)!.message
+        : group.map((o) => o.message).join(" / ");
+    result.set(line, { severity: topSeverity, message });
+  }
+  return result;
 }
 
 export function createDiagnosticLine() {
@@ -33,6 +70,7 @@ export function createDiagnosticLine() {
     errFontColor: "#efefef",
     warnFontColor: "#000000",
     maxLineLength: 0,
+    collapseMode: "concat",
   };
 
   const categorizedOpts = new Map<DiagnosticSeverity, DecorationOptions[]>();
@@ -73,10 +111,9 @@ export function createDiagnosticLine() {
 
     for (const k of categorizedOpts.keys()) categorizedOpts.set(k, []);
 
-    for (const { severity, message: rawMessage, range } of opts) {
+    const collapsed = collapseByLine(opts, settings.collapseMode);
+    for (const [line, { severity, message: rawMessage }] of collapsed) {
       if (!categorizedOpts.has(severity)) continue;
-
-      const { line } = range.start;
       if (line < 0 || line >= active.document.lineCount) continue;
 
       const lineEnd = active.document.lineAt(line).range.end;
