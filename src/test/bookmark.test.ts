@@ -212,6 +212,96 @@ suite("BookmarkManager — API surface", () => {
   });
 });
 
+type ContentChange = {
+  range: { start: { line: number }; end: { line: number } };
+  text: string;
+};
+
+// minimal stub of TextDocumentChangeEvent: shiftBookmarks only reads contentChanges,
+// and applyShift only reads range.start.line / range.end.line / text on each change.
+function makeChangeEvent(uriStr: string, changes: ContentChange[]) {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  return {
+    document: { uri: vscode.Uri.parse(uriStr) },
+    contentChanges: changes,
+  } as unknown as vscode.TextDocumentChangeEvent;
+}
+
+function insertChange(line: number, text: string): ContentChange {
+  return { range: { start: { line }, end: { line } }, text };
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+suite("BookmarkManager — shiftBookmarks tree notification", () => {
+  test("notifies onChanged for the uri when an insertion shifts a bookmark", async () => {
+    const ctx = makeContext();
+    const calls: (string | undefined)[] = [];
+    const mgr = createBookmarkManager(ctx, (uri) => calls.push(uri));
+    await mgr.toggle(URI_A, 5);
+    calls.length = 0; // ignore the immediate toggle notification
+
+    await mgr.shiftBookmarks(URI_A, makeChangeEvent(URI_A, [insertChange(2, "a\nb\nc")]));
+    await wait(350);
+
+    assert.deepStrictEqual(calls, [URI_A]);
+    const stored = ctx.workspaceState.get<Bookmark[]>("inline-markers.bookmarks", []);
+    assert.strictEqual(stored[0].line, 7);
+    mgr.dispose();
+  });
+
+  test("does not notify or rewrite line on a single-line edit (no line change)", async () => {
+    const ctx = makeContext();
+    const calls: (string | undefined)[] = [];
+    const mgr = createBookmarkManager(ctx, (uri) => calls.push(uri));
+    await mgr.toggle(URI_A, 4);
+    calls.length = 0;
+
+    await mgr.shiftBookmarks(
+      URI_A,
+      makeChangeEvent(URI_A, [
+        { range: { start: { line: 4 }, end: { line: 4 } }, text: "updated content" },
+      ]),
+    );
+    await wait(350);
+
+    assert.deepStrictEqual(calls, []);
+    const stored = ctx.workspaceState.get<Bookmark[]>("inline-markers.bookmarks", []);
+    assert.strictEqual(stored[0].line, 4);
+    mgr.dispose();
+  });
+
+  test("does not notify when the file has no bookmarks", async () => {
+    const ctx = makeContext();
+    const calls: (string | undefined)[] = [];
+    const mgr = createBookmarkManager(ctx, (uri) => calls.push(uri));
+    await mgr.toggle(URI_B, 1);
+    calls.length = 0;
+
+    await mgr.shiftBookmarks(URI_A, makeChangeEvent(URI_A, [insertChange(0, "a\nb")]));
+    await wait(350);
+
+    assert.deepStrictEqual(calls, []);
+    mgr.dispose();
+  });
+
+  test("debounces consecutive edits into a single notification per uri", async () => {
+    const ctx = makeContext();
+    const calls: (string | undefined)[] = [];
+    const mgr = createBookmarkManager(ctx, (uri) => calls.push(uri));
+    await mgr.toggle(URI_A, 5);
+    calls.length = 0;
+
+    await mgr.shiftBookmarks(URI_A, makeChangeEvent(URI_A, [insertChange(2, "a\nb")]));
+    await mgr.shiftBookmarks(URI_A, makeChangeEvent(URI_A, [insertChange(2, "x\ny")]));
+    await mgr.shiftBookmarks(URI_A, makeChangeEvent(URI_A, [insertChange(2, "p\nq")]));
+    await wait(350);
+
+    assert.deepStrictEqual(calls, [URI_A]);
+    mgr.dispose();
+  });
+});
+
 suite("applyShift — single-line insertions", () => {
   test("inserting lines above a bookmark shifts it down by delta", () => {
     const bookmarks: Bookmark[] = [{ uri: URI_A, line: 5 }];

@@ -43,6 +43,16 @@ export function applyShift(
   return current;
 }
 
+// applyShift preserves element order (map/filter only), so an index-wise line
+// comparison is enough to detect whether any bookmark actually moved.
+function sameLines(a: Bookmark[], b: Bookmark[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].line !== b[i].line) return false;
+  }
+  return true;
+}
+
 type BookmarkContext = Pick<ExtensionContext, "asAbsolutePath" | "workspaceState">;
 
 export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?: string) => void) {
@@ -66,6 +76,22 @@ export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?
     }
   }
   rebuildIndex();
+
+  // shift-driven tree notifications are debounced so that a burst of edits
+  // (e.g. holding Enter) collapses into a single refresh per uri
+  let shiftNotifyTimer: ReturnType<typeof setTimeout> | undefined;
+  const pendingShiftUris = new Set<string>();
+
+  function scheduleShiftNotify(uriStr: string): void {
+    pendingShiftUris.add(uriStr);
+    if (shiftNotifyTimer) clearTimeout(shiftNotifyTimer);
+    shiftNotifyTimer = setTimeout(() => {
+      shiftNotifyTimer = undefined;
+      const uris = [...pendingShiftUris];
+      pendingShiftUris.clear();
+      for (const u of uris) onChanged(u);
+    }, 300);
+  }
 
   function persist(): Promise<void> {
     const snapshot = bookmarks.slice();
@@ -160,13 +186,17 @@ export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?
     if (!fileBookmarks || fileBookmarks.length === 0) return;
 
     const shifted = applyShift(fileBookmarks, event.contentChanges);
+    if (sameLines(fileBookmarks, shifted)) return; // nothing moved → skip persist/notify
+
     bookmarks = bookmarks.filter((b) => b.uri !== uriStr).concat(shifted);
     rebuildIndex();
     await persist();
     updateDecorations(window.activeTextEditor);
+    scheduleShiftNotify(uriStr);
   }
 
   function dispose(): void {
+    if (shiftNotifyTimer) clearTimeout(shiftNotifyTimer);
     gutterDeco.dispose();
   }
 
