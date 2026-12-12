@@ -30,11 +30,12 @@ VS Code extension. `src/extension.ts` is the entry point: it wires the subsystem
 | `gutter.ts`                      | Gutter icon decoration types per severity                                                                                                               |
 | `diagnostic-line.ts`             | End-of-line diagnostic messages via `after` decorations; `updateSettings` recreates decorators                                                          |
 | `comment-scanner.ts`             | Pure, vscode-independent tag comment scanner (`compileMatcher`, `scanText`, exclude globs)                                                              |
-| `comments.ts`                    | `createBetterComments`: per-tag decorations on top of the scanner                                                                                       |
+| `comment-config.ts`              | `readCommentScanConfig`: reads `inline-markers.comments.*` and compiles it into the `CommentScanConfig` shared by `comments.ts` and `markers-tree.ts`   |
+| `comments.ts`                    | `createBetterComments`: per-tag decorations on top of the scanner; `getScanConfig` exposes the compiled config                                          |
 | `bookmark.ts`                    | Bookmarks persisted in `workspaceState`; `applyShift` (pure) adjusts lines on edits                                                                     |
 | `text-change-handler.ts`         | `onDidChangeTextDocument` handler: immediate inline re-show on single-line edits, `scheduleUpdate`, bookmark shift                                      |
 | `markers-tree.ts`                | Sidebar view (`inline-markers.markers`): Bookmarks and TODO/FIXME sections, lazily refreshed only while visible                                         |
-| `configurations.ts` / `types.ts` | Default tags/excludes and shared types                                                                                                                  |
+| `configurations.ts` / `types.ts` | Default values and shared types. Both stay vscode-independent: `src/test/bench/scanner-runner.ts` imports `configurations.ts` in plain Node             |
 
 ## Coding Rules
 

@@ -8,15 +8,8 @@ import {
   workspace,
 } from "vscode";
 
-import {
-  compileMatcher,
-  globToRegExp,
-  isExcluded,
-  Matcher,
-  ScanMatch,
-  scanText,
-} from "./comment-scanner";
-import { DEFAULT_EXCLUDE, DEFAULT_TAGS } from "./configurations";
+import { CommentScanConfig, readCommentScanConfig } from "./comment-config";
+import { isExcluded, ScanMatch, scanText } from "./comment-scanner";
 
 export type { ScanMatch } from "./comment-scanner";
 
@@ -33,22 +26,23 @@ export function createBetterComments() {
   });
   const cache = new Map<string, ScanMatch[]>();
 
-  let matcher: Matcher | undefined;
-  let excludeRes: RegExp[] = [];
-  let multilineComments = true;
+  // assigned by updateSettingsAndRecreate(), which runs before this factory returns
+  let scanConfig!: CommentScanConfig;
 
   // reusable option buffers (one array per tag) — reset per show to limit GC pressure
   let perTagOpts: DecorationOptions[][] = [];
   const clearOpts: DecorationOptions[] = [];
 
   function analyzeDocument(doc: TextDocument): void {
-    if (!matcher) return;
     // match workspace-relative paths, as workspace.findFiles does for the same globs
-    if (isExcluded(workspace.asRelativePath(doc.uri, false), excludeRes)) {
+    if (isExcluded(workspace.asRelativePath(doc.uri, false), scanConfig.excludeRes)) {
       cache.delete(doc.uri.toString());
       return;
     }
-    cache.set(doc.uri.toString(), scanText(doc.getText(), matcher, multilineComments));
+    cache.set(
+      doc.uri.toString(),
+      scanText(doc.getText(), scanConfig.matcher, scanConfig.multiline),
+    );
   }
 
   function showForDocument(uri: Uri): void {
@@ -80,13 +74,8 @@ export function createBetterComments() {
   }
 
   function updateSettingsAndRecreate(): void {
-    const config = workspace.getConfiguration("inline-markers.comments");
-    const tags = config.get("tags", DEFAULT_TAGS);
-    const excludeGlobs = config.get("exclude", DEFAULT_EXCLUDE);
-    multilineComments = config.get("multilineComments", true);
-
-    matcher = compileMatcher(tags);
-    excludeRes = excludeGlobs.map(globToRegExp);
+    scanConfig = readCommentScanConfig();
+    const { tags } = scanConfig.matcher;
 
     disposeDecorators();
     tagDecorators = tags.map((t) => {
@@ -112,6 +101,11 @@ export function createBetterComments() {
     return cache.get(uri.toString()) ?? [];
   }
 
+  // the config compiled at the last updateSettingsAndRecreate(), shared with the markers tree
+  function getScanConfig(): CommentScanConfig {
+    return scanConfig;
+  }
+
   function dispose(): void {
     disposeDecorators();
     clearBackgroundDeco.dispose();
@@ -126,6 +120,7 @@ export function createBetterComments() {
     removeForDocument,
     updateSettingsAndRecreate,
     getTagMatches,
+    getScanConfig,
     dispose,
   };
 }

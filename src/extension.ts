@@ -33,7 +33,10 @@ export function activate(context: ExtensionContext) {
   const bookmarkManager = createBookmarkManager(context, (uri?) => onBookmarksChanged?.(uri));
   context.subscriptions.push({ dispose: () => bookmarkManager.dispose() });
 
-  const markersTreeProvider = createMarkersTreeProvider(bookmarkManager.getBookmarks);
+  const markersTreeProvider = createMarkersTreeProvider({
+    getBookmarks: bookmarkManager.getBookmarks,
+    getScanConfig: better.getScanConfig,
+  });
 
   const markersTreeView = window.createTreeView("inline-markers.markers", {
     treeDataProvider: markersTreeProvider,

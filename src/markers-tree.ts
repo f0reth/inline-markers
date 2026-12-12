@@ -11,8 +11,8 @@ import {
   workspace,
 } from "vscode";
 
-import { compileMatcher, globToRegExp, isExcluded, Matcher, scanText } from "./comment-scanner";
-import { DEFAULT_EXCLUDE, DEFAULT_TAGS } from "./configurations";
+import { CommentScanConfig } from "./comment-config";
+import { isExcluded, scanText } from "./comment-scanner";
 import { Bookmark } from "./types";
 
 // A scanned word-tag comment, reduced to what the tree needs (the tag token drives the icon).
@@ -142,24 +142,10 @@ export type MarkersTreeProvider = {
   refreshAll(): Promise<void>;
 };
 
-interface ScanConfig {
-  matcher: Matcher;
-  multiline: boolean;
-  excludeRes: RegExp[];
-  excludeGlobs: string[];
-}
-
-function readScanConfig(): ScanConfig {
-  const config = workspace.getConfiguration("inline-markers.comments");
-  const tags = config.get("tags", DEFAULT_TAGS);
-  const multiline = config.get("multilineComments", true);
-  const excludeGlobs = config.get("exclude", DEFAULT_EXCLUDE);
-  return {
-    matcher: compileMatcher(tags),
-    multiline,
-    excludeRes: excludeGlobs.map(globToRegExp),
-    excludeGlobs,
-  };
+export interface MarkersTreeDeps {
+  getBookmarks: () => Bookmark[];
+  // the compiled inline-markers.comments.* config (shared with the comment decorations)
+  getScanConfig: () => CommentScanConfig;
 }
 
 function _getTreeItem(element: MarkersTreeNode): TreeItem {
@@ -187,7 +173,8 @@ async function readText(uri: string): Promise<string | undefined> {
 // max number of files scanned concurrently during a full refresh
 const SCAN_CONCURRENCY = 24;
 
-export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): MarkersTreeProvider {
+export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreeProvider {
+  const { getBookmarks, getScanConfig } = deps;
   const _onDidChangeTreeData = new EventEmitter<undefined>();
   const onDidChangeTreeData: Event<undefined> = _onDidChangeTreeData.event;
   const commentCache = new Map<string, CommentEntry[]>();
@@ -197,7 +184,7 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
   let _scanning = false;
   let _rescan = false;
 
-  function _toEntries(text: string, cfg: ScanConfig): CommentEntry[] {
+  function _toEntries(text: string, cfg: CommentScanConfig): CommentEntry[] {
     const entries: CommentEntry[] = [];
     for (const m of scanText(text, cfg.matcher, cfg.multiline)) {
       if (!cfg.matcher.isWord[m.tagIndex]) continue; // tree lists word tags only (TODO/FIXME)
@@ -210,7 +197,7 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
     return entries;
   }
 
-  async function _scanFileInto(uri: string, cfg: ScanConfig): Promise<void> {
+  async function _scanFileInto(uri: string, cfg: CommentScanConfig): Promise<void> {
     // match workspace-relative paths, consistent with the findFiles exclude in _doRefreshAll
     if (isExcluded(workspace.asRelativePath(Uri.parse(uri), false), cfg.excludeRes)) {
       commentCache.delete(uri);
@@ -224,7 +211,7 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
   }
 
   async function _scanFile(uri: string): Promise<void> {
-    await _scanFileInto(uri, readScanConfig());
+    await _scanFileInto(uri, getScanConfig());
   }
 
   async function _loadBookmarkUri(uri: string): Promise<void> {
@@ -261,7 +248,7 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
     // hidden) keeps _dirty set and triggers another full scan on the next show
     _dirty = false;
     try {
-      const cfg = readScanConfig();
+      const cfg = getScanConfig();
 
       const searchExclude = workspace
         .getConfiguration("search")

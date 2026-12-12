@@ -2,6 +2,7 @@ import * as assert from "node:assert";
 
 import * as vscode from "vscode";
 
+import { readCommentScanConfig } from "../../comment-config";
 import { MarkersTreeNode, createMarkersTreeProvider } from "../../markers-tree";
 import { BenchResult, measure, printResults } from "./stats";
 
@@ -11,7 +12,10 @@ import { BenchResult, measure, printResults } from "./stats";
 export async function runMarkersTreeBench() {
   assert.ok(vscode.workspace.workspaceFolders?.length, "bench workspace is not opened");
 
-  const provider = createMarkersTreeProvider(() => []);
+  const provider = createMarkersTreeProvider({
+    getBookmarks: () => [],
+    getScanConfig: readCommentScanConfig,
+  });
 
   // 表示状態にすると初回の全走査が始まり、完了時に onDidChangeTreeData が発火する
   const firstScan = new Promise<void>((resolve) => {
