@@ -2,6 +2,7 @@ import {
   DecorationOptions,
   Range,
   TextDocument,
+  TextEditor,
   TextEditorDecorationType,
   Uri,
   window,
@@ -45,23 +46,22 @@ export function createBetterComments() {
     );
   }
 
-  function showForDocument(uri: Uri): void {
-    const active = window.activeTextEditor;
-    if (!active || active.document.uri.toString() !== uri.toString()) return;
-
+  // renders the cached matches of editor's document into editor; whether it is the active
+  // editor is the caller's concern
+  function showForEditor(editor: TextEditor): void {
     for (const arr of perTagOpts) arr.length = 0;
     clearOpts.length = 0;
 
-    const matches = cache.get(uri.toString()) ?? [];
+    const matches = cache.get(editor.document.uri.toString()) ?? [];
     for (const m of matches) {
       perTagOpts[m.tagIndex]?.push({ range: toRange(m.range), hoverMessage: m.message });
       clearOpts.push({ range: toRange(m.tagRange) });
     }
 
     for (let i = 0; i < tagDecorators.length; i++) {
-      active.setDecorations(tagDecorators[i], perTagOpts[i] ?? []);
+      editor.setDecorations(tagDecorators[i], perTagOpts[i] ?? []);
     }
-    active.setDecorations(clearBackgroundDeco, clearOpts);
+    editor.setDecorations(clearBackgroundDeco, clearOpts);
   }
 
   function removeForDocument(uri: Uri): void {
@@ -116,7 +116,7 @@ export function createBetterComments() {
 
   return {
     analyzeDocument,
-    showForDocument,
+    showForEditor,
     removeForDocument,
     updateSettingsAndRecreate,
     getTagMatches,

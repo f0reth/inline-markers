@@ -25,7 +25,9 @@ export function activate(context: ExtensionContext) {
 
   const better = createBetterComments();
 
-  const bookmarkManager = createBookmarkManager(context);
+  const bookmarkManager = createBookmarkManager(context, {
+    getActiveEditor: () => window.activeTextEditor,
+  });
   context.subscriptions.push({ dispose: () => bookmarkManager.dispose() });
 
   const markersTreeProvider = createMarkersTreeProvider({
@@ -154,10 +156,12 @@ export function activate(context: ExtensionContext) {
       await bookmarkManager.toggle(editor.document.uri.toString(), line);
     }),
     commands.registerCommand("inline-markers.bookmark.navigateNext", () => {
-      bookmarkManager.navigateNext();
+      const editor = window.activeTextEditor;
+      if (editor) bookmarkManager.navigateNext(editor);
     }),
     commands.registerCommand("inline-markers.bookmark.navigatePrevious", () => {
-      bookmarkManager.navigatePrevious();
+      const editor = window.activeTextEditor;
+      if (editor) bookmarkManager.navigatePrevious(editor);
     }),
     commands.registerCommand("inline-markers.bookmark.clearAll", async () => {
       await bookmarkManager.clearAll();

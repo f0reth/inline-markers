@@ -62,7 +62,12 @@ function jump(bookmark: Bookmark): void {
 
 type BookmarkContext = Pick<ExtensionContext, "asAbsolutePath" | "workspaceState">;
 
-export function createBookmarkManager(context: BookmarkContext) {
+export interface BookmarkDeps {
+  // the editor whose gutter is redrawn after a mutation
+  getActiveEditor: () => TextEditor | undefined;
+}
+
+export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDeps) {
   // fires the uri whose bookmarks changed, or undefined when every file may be affected
   const _onDidChange = new EventEmitter<string | undefined>();
   const gutterDeco: TextEditorDecorationType = window.createTextEditorDecorationType({
@@ -125,7 +130,7 @@ export function createBookmarkManager(context: BookmarkContext) {
   async function commit(uri?: string): Promise<void> {
     rebuildIndex();
     await persist();
-    updateDecorations(window.activeTextEditor);
+    updateDecorations(deps.getActiveEditor());
     _onDidChange.fire(uri);
   }
 
@@ -152,9 +157,7 @@ export function createBookmarkManager(context: BookmarkContext) {
     await commit(bookmark.uri);
   }
 
-  function navigateNext(): void {
-    const editor = window.activeTextEditor;
-    if (!editor) return;
+  function navigateNext(editor: TextEditor): void {
     const fileBookmarks = (index.get(editor.document.uri.toString()) ?? []).toSorted(
       (a, b) => a.line - b.line,
     );
@@ -166,9 +169,7 @@ export function createBookmarkManager(context: BookmarkContext) {
     jump(fileBookmarks.find((b) => b.line > currentLine) ?? fileBookmarks[0]);
   }
 
-  function navigatePrevious(): void {
-    const editor = window.activeTextEditor;
-    if (!editor) return;
+  function navigatePrevious(editor: TextEditor): void {
     const fileBookmarks = (index.get(editor.document.uri.toString()) ?? []).toSorted(
       (a, b) => b.line - a.line,
     );
@@ -194,7 +195,7 @@ export function createBookmarkManager(context: BookmarkContext) {
     bookmarks = bookmarks.filter((b) => b.uri !== uriStr).concat(shifted);
     rebuildIndex();
     await persist();
-    updateDecorations(window.activeTextEditor);
+    updateDecorations(deps.getActiveEditor());
     scheduleShiftNotify(uriStr);
   }
 

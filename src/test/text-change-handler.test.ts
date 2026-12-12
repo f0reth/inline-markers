@@ -23,7 +23,7 @@ function makeHarness(activeDocument: vscode.TextDocument | undefined) {
     : undefined;
   const handler = createTextChangeHandler({
     diagLine: {
-      showLineDecoratorForDocument: () => {
+      showForEditor: () => {
         calls.showLine++;
       },
     },

@@ -3,6 +3,7 @@ import {
   DecorationRangeBehavior,
   DiagnosticSeverity,
   Range,
+  TextEditor,
   TextEditorDecorationType,
   Uri,
   window,
@@ -111,20 +112,21 @@ export function createDiagnosticLine() {
     lineOpts.set(uri.toString(), opts);
   }
 
-  function showLineDecoratorForDocument(uri: Uri) {
+  // renders the stored diagnostics of editor's document into editor; whether it is the active
+  // editor is the caller's concern
+  function showForEditor(editor: TextEditor) {
     if (!settings.showLine) return;
-    const active = window.activeTextEditor;
-    const opts = lineOpts.get(uri.toString());
-    if (!active || !opts || active.document.uri.toString() !== uri.toString()) return;
+    const opts = lineOpts.get(editor.document.uri.toString());
+    if (!opts) return;
 
     for (const k of categorizedOpts.keys()) categorizedOpts.set(k, []);
 
     const collapsed = collapseByLine(opts, settings.collapseMode);
     for (const [line, { severity, message: rawMessage }] of collapsed) {
       if (!categorizedOpts.has(severity)) continue;
-      if (line < 0 || line >= active.document.lineCount) continue;
+      if (line < 0 || line >= editor.document.lineCount) continue;
 
-      const lineEnd = active.document.lineAt(line).range.end;
+      const lineEnd = editor.document.lineAt(line).range.end;
       const currentRange = new Range(lineEnd, lineEnd);
 
       const message = truncateMessage(rawMessage, settings.maxLineLength);
@@ -137,7 +139,7 @@ export function createDiagnosticLine() {
     }
 
     for (const [severity, deco] of lineDecorators.entries()) {
-      active.setDecorations(deco, categorizedOpts.get(severity)!);
+      editor.setDecorations(deco, categorizedOpts.get(severity)!);
     }
   }
 
@@ -154,7 +156,7 @@ export function createDiagnosticLine() {
   return {
     updateSettings,
     updateForTextDocument,
-    showLineDecoratorForDocument,
+    showForEditor,
     removeForTextDocument,
     dispose,
   };

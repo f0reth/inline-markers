@@ -152,17 +152,23 @@ suite("DiagnosticLine — lifecycle", () => {
     const dl = createDiagnosticLine();
     assert.strictEqual(typeof dl.updateSettings, "function");
     assert.strictEqual(typeof dl.updateForTextDocument, "function");
-    assert.strictEqual(typeof dl.showLineDecoratorForDocument, "function");
+    assert.strictEqual(typeof dl.showForEditor, "function");
     assert.strictEqual(typeof dl.removeForTextDocument, "function");
     assert.strictEqual(typeof dl.dispose, "function");
     dl.dispose();
   });
 
-  // Representative happy path: enable, store mixed-severity diagnostics, render (no active
-  // editor branch), then remove and dispose — exercises every public method end to end.
-  test("full update → show → remove cycle with mixed severities does not throw", () => {
+  async function openEditor(content: string) {
+    const doc = await vscode.workspace.openTextDocument({ content, language: "typescript" });
+    return vscode.window.showTextDocument(doc);
+  }
+
+  // Representative happy path: enable, store mixed-severity diagnostics, render into a real
+  // editor, then remove and dispose — exercises every public method end to end.
+  test("full update → show → remove cycle with mixed severities does not throw", async () => {
     const dl = createDiagnosticLine();
-    const uri = vscode.Uri.file("/test/sample.ts");
+    const editor = await openEditor("zero\none\ntwo\nthree");
+    const { uri } = editor.document;
     assert.doesNotThrow(() => {
       dl.updateSettings({ ...SETTINGS_ON, maxLineLength: 50 });
       dl.updateForTextDocument(uri, [
@@ -187,25 +193,25 @@ suite("DiagnosticLine — lifecycle", () => {
           range: new vscode.Range(3, 0, 3, 4),
         },
       ]);
-      dl.showLineDecoratorForDocument(uri);
+      dl.showForEditor(editor);
       dl.removeForTextDocument(uri);
-      dl.showLineDecoratorForDocument(uri); // after removal
+      dl.showForEditor(editor); // after removal
       dl.removeForTextDocument(vscode.Uri.file("/test/never-added.ts")); // untracked
     });
     dl.dispose();
   });
 
-  test("showLineDecoratorForDocument is a no-op when showLine is false (default)", () => {
+  test("showForEditor is a no-op when showLine is false (default)", async () => {
     const dl = createDiagnosticLine();
-    const uri = vscode.Uri.file("/test/no-show.ts");
-    dl.updateForTextDocument(uri, [
+    const editor = await openEditor("const x = 1;");
+    dl.updateForTextDocument(editor.document.uri, [
       {
         severity: vscode.DiagnosticSeverity.Error,
         message: "error",
         range: new vscode.Range(0, 0, 0, 5),
       },
     ]);
-    assert.doesNotThrow(() => dl.showLineDecoratorForDocument(uri));
+    assert.doesNotThrow(() => dl.showForEditor(editor));
     dl.dispose();
   });
 

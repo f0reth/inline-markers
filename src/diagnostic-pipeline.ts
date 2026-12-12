@@ -87,7 +87,7 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
         };
       });
       diagLine.updateForTextDocument(editor.document.uri, lineOptions);
-      diagLine.showLineDecoratorForDocument(editor.document.uri);
+      diagLine.showForEditor(editor);
     }
   }
 
@@ -95,7 +95,7 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
     if (!editor) return;
     updateDiagnosticsOnly(editor);
     better.analyzeDocument(editor.document);
-    better.showForDocument(editor.document.uri);
+    better.showForEditor(editor);
   }
 
   let timeout: ReturnType<typeof setTimeout> | undefined;

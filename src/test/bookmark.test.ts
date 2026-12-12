@@ -24,7 +24,7 @@ function makeContext() {
 }
 
 function makeManager(ctx: ReturnType<typeof makeContext>) {
-  return createBookmarkManager(ctx);
+  return createBookmarkManager(ctx, { getActiveEditor: () => vscode.window.activeTextEditor });
 }
 
 const URI_A = "file:///workspace/a.ts";
@@ -167,22 +167,6 @@ suite("BookmarkManager — getBookmarkedLines", () => {
   });
 });
 
-suite("BookmarkManager — navigateNext / navigatePrevious (no active editor)", () => {
-  test("navigateNext does not throw when no active editor", () => {
-    const ctx = makeContext();
-    const mgr = makeManager(ctx);
-    assert.doesNotThrow(() => mgr.navigateNext());
-    mgr.dispose();
-  });
-
-  test("navigatePrevious does not throw when no active editor", () => {
-    const ctx = makeContext();
-    const mgr = makeManager(ctx);
-    assert.doesNotThrow(() => mgr.navigatePrevious());
-    mgr.dispose();
-  });
-});
-
 suite("BookmarkManager — persisted state load", () => {
   test("loads existing bookmarks from workspaceState on creation", () => {
     const ctx = makeContext();
@@ -209,8 +193,8 @@ suite("BookmarkManager — persisted state load", () => {
 });
 
 suite("BookmarkManager — navigation with active editor", () => {
-  // Opens a fresh in-memory document as the active editor; navigate* reads
-  // window.activeTextEditor and jumps via window.showTextDocument(uri, {selection}).
+  // Opens a fresh in-memory document as the active editor; navigate* reads the cursor of the
+  // editor it is given and jumps via window.showTextDocument(uri, {selection}).
   async function openActive(lineCount: number) {
     const content = Array.from({ length: lineCount }, (_, i) => `line ${i}`).join("\n");
     const doc = await vscode.workspace.openTextDocument({ content, language: "typescript" });
@@ -243,11 +227,11 @@ suite("BookmarkManager — navigation with active editor", () => {
     await mgr.toggle(uri, 8);
 
     setCursor(editor, 0);
-    mgr.navigateNext();
+    mgr.navigateNext(editor);
     assert.strictEqual(await activeLine(2), 2);
 
     setCursor(editor, 2);
-    mgr.navigateNext();
+    mgr.navigateNext(editor);
     assert.strictEqual(await activeLine(5), 5);
     mgr.dispose();
   });
@@ -261,7 +245,7 @@ suite("BookmarkManager — navigation with active editor", () => {
     await mgr.toggle(uri, 8);
 
     setCursor(editor, 8);
-    mgr.navigateNext();
+    mgr.navigateNext(editor);
     assert.strictEqual(await activeLine(2), 2);
     mgr.dispose();
   });
@@ -275,7 +259,7 @@ suite("BookmarkManager — navigation with active editor", () => {
     await mgr.toggle(uri, 8);
 
     setCursor(editor, 9);
-    mgr.navigatePrevious();
+    mgr.navigatePrevious(editor);
     assert.strictEqual(await activeLine(8), 8);
     mgr.dispose();
   });
@@ -289,7 +273,7 @@ suite("BookmarkManager — navigation with active editor", () => {
     await mgr.toggle(uri, 8);
 
     setCursor(editor, 0);
-    mgr.navigatePrevious();
+    mgr.navigatePrevious(editor);
     assert.strictEqual(await activeLine(8), 8);
     mgr.dispose();
   });
