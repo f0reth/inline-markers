@@ -134,11 +134,14 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
     _onDidChange.fire(uri);
   }
 
+  function removeWhere(uriStr: string, line: number): void {
+    bookmarks = bookmarks.filter((b) => !(b.uri === uriStr && b.line === line));
+  }
+
   async function toggle(uriStr: string, line: number): Promise<void> {
     const existing = index.get(uriStr)?.some((b) => b.line === line) ?? false;
-    bookmarks = existing
-      ? bookmarks.filter((b) => !(b.uri === uriStr && b.line === line))
-      : [...bookmarks, { uri: uriStr, line }];
+    if (existing) removeWhere(uriStr, line);
+    else bookmarks = [...bookmarks, { uri: uriStr, line }];
     await commit(uriStr);
   }
 
@@ -153,32 +156,22 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
   }
 
   async function deleteBookmark(bookmark: Bookmark): Promise<void> {
-    bookmarks = bookmarks.filter((b) => !(b.uri === bookmark.uri && b.line === bookmark.line));
+    removeWhere(bookmark.uri, bookmark.line);
     await commit(bookmark.uri);
   }
 
-  function navigateNext(editor: TextEditor): void {
+  // dir 1: the nearest bookmark below the cursor, wrapping to the first; dir -1: the nearest
+  // above it, wrapping to the last
+  function navigate(editor: TextEditor, dir: 1 | -1): void {
     const fileBookmarks = (index.get(editor.document.uri.toString()) ?? []).toSorted(
-      (a, b) => a.line - b.line,
+      (a, b) => (a.line - b.line) * dir,
     );
     if (fileBookmarks.length === 0) {
       void window.showInformationMessage("No bookmarks in this file.");
       return;
     }
     const currentLine = editor.selection.active.line;
-    jump(fileBookmarks.find((b) => b.line > currentLine) ?? fileBookmarks[0]);
-  }
-
-  function navigatePrevious(editor: TextEditor): void {
-    const fileBookmarks = (index.get(editor.document.uri.toString()) ?? []).toSorted(
-      (a, b) => b.line - a.line,
-    );
-    if (fileBookmarks.length === 0) {
-      void window.showInformationMessage("No bookmarks in this file.");
-      return;
-    }
-    const currentLine = editor.selection.active.line;
-    jump(fileBookmarks.find((b) => b.line < currentLine) ?? fileBookmarks[0]);
+    jump(fileBookmarks.find((b) => (b.line - currentLine) * dir > 0) ?? fileBookmarks[0]);
   }
 
   function getBookmarkedLines(uri: Uri): Set<number> {
@@ -214,8 +207,8 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
     clearFile,
     deleteBookmark,
     jump,
-    navigateNext,
-    navigatePrevious,
+    navigateNext: (editor: TextEditor) => navigate(editor, 1),
+    navigatePrevious: (editor: TextEditor) => navigate(editor, -1),
     getBookmarkedLines,
     shiftBookmarks,
     dispose,
