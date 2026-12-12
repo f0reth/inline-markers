@@ -157,6 +157,20 @@ suite("BookmarkManager — getBookmarkedLines", () => {
     mgr.dispose();
   });
 
+  test("getBookmarksForUri returns only that file's bookmarks", async () => {
+    const ctx = makeContext();
+    const mgr = makeManager(ctx);
+    await mgr.toggle(URI_A, 3);
+    await mgr.toggle(URI_B, 1);
+    await mgr.toggle(URI_A, 7);
+    assert.deepStrictEqual(
+      mgr.getBookmarksForUri(URI_A).map((b) => b.line),
+      [3, 7],
+    );
+    assert.deepStrictEqual(mgr.getBookmarksForUri("file:///workspace/none.ts"), []);
+    mgr.dispose();
+  });
+
   test("getBookmarkedLines excludes bookmarks from other URIs", async () => {
     const ctx = makeContext();
     const mgr = makeManager(ctx);

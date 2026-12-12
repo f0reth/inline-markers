@@ -201,6 +201,8 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
   return {
     onDidChange: _onDidChange.event,
     getBookmarks: () => bookmarks,
+    // the index entry itself, not a copy: readonly keeps callers from mutating it
+    getBookmarksForUri: (uri: string): readonly Bookmark[] => index.get(uri) ?? [],
     updateDecorations,
     toggle,
     clearAll,

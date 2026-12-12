@@ -6,8 +6,8 @@ import { DiagnosticCollapseMode, createDiagnosticLine } from "./diagnostic-line"
 import { createDiagnosticPipeline } from "./diagnostic-pipeline";
 import { createGutterDecorators } from "./gutter";
 import {
-  BookmarkFileTreeItem,
   BookmarkItemTreeItem,
+  MarkerFileTreeItem,
   createMarkersTreeProvider,
 } from "./markers-tree";
 import { createTextChangeHandler } from "./text-change-handler";
@@ -32,6 +32,7 @@ export function activate(context: ExtensionContext) {
 
   const markersTreeProvider = createMarkersTreeProvider({
     getBookmarks: bookmarkManager.getBookmarks,
+    getBookmarksForUri: bookmarkManager.getBookmarksForUri,
     getScanConfig: better.getScanConfig,
   });
 
@@ -87,8 +88,7 @@ export function activate(context: ExtensionContext) {
 
   context.subscriptions.push(
     bookmarkManager.onDidChange((uri) => {
-      if (uri) markersTreeProvider.refreshBookmarks(uri);
-      else markersTreeProvider.refreshBookmarks();
+      markersTreeProvider.refreshBookmarks(uri);
 
       // ブックマーク行の診断ガターアイコン抑制を即時に再計算する。
       // uri 指定なし（全削除）はすべてのファイルが対象なのでアクティブエディタを常に更新する。
@@ -174,10 +174,10 @@ export function activate(context: ExtensionContext) {
     ),
     commands.registerCommand(
       "inline-markers.bookmark.clearFile",
-      async (arg?: BookmarkFileTreeItem) => {
+      async (arg?: MarkerFileTreeItem) => {
         const uriStr =
           arg?.kind === "markerFile"
-            ? arg.bookmarkUri
+            ? arg.fileUri
             : window.activeTextEditor?.document.uri.toString();
         if (!uriStr) return;
         await bookmarkManager.clearFile(uriStr);

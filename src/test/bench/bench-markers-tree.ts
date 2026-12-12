@@ -14,6 +14,7 @@ export async function runMarkersTreeBench() {
 
   const provider = createMarkersTreeProvider({
     getBookmarks: () => [],
+    getBookmarksForUri: () => [],
     getScanConfig: readCommentScanConfig,
   });
 
@@ -33,7 +34,7 @@ export async function runMarkersTreeBench() {
   assert.ok(commentsSection);
   const listed = provider
     .getChildren(commentsSection)
-    .flatMap((n) => (n.kind === "markerFile" ? [n.bookmarkUri] : []));
+    .flatMap((n) => (n.kind === "markerFile" ? [n.fileUri] : []));
   assert.ok(listed.length > 0, "workspace should contain TODO/FIXME comments");
   // 除外（comments.exclude の *.md、search.exclude の node_modules）が効いていること
   assert.ok(

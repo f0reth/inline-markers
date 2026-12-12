@@ -47,7 +47,7 @@ export function createPlaceholderTreeItem(label: string): PlaceholderTreeItem {
 
 export type MarkerFileTreeItem = TreeItem & {
   readonly kind: "markerFile";
-  readonly bookmarkUri: string;
+  readonly fileUri: string;
   readonly sectionId: "bookmarks" | "comments";
 };
 export function createMarkerFileTreeItem(
@@ -57,7 +57,7 @@ export function createMarkerFileTreeItem(
 ): MarkerFileTreeItem {
   const item = Object.assign(new TreeItem(label, TreeItemCollapsibleState.Expanded), {
     kind: "markerFile" as const,
-    bookmarkUri: uri,
+    fileUri: uri,
     sectionId,
   });
   item.contextValue = sectionId === "bookmarks" ? "bookmarkFile" : "commentFile";
@@ -70,8 +70,6 @@ export function createMarkerFileTreeItem(
   };
   return item;
 }
-
-export { MarkerFileTreeItem as BookmarkFileTreeItem };
 
 export type BookmarkItemTreeItem = TreeItem & {
   readonly kind: "bookmarkItem";
@@ -144,12 +142,19 @@ export type MarkersTreeProvider = {
 
 export interface MarkersTreeDeps {
   getBookmarks: () => Bookmark[];
+  // the bookmarks of one file, from the bookmark manager's per-uri index
+  getBookmarksForUri: (uri: string) => readonly Bookmark[];
   // the compiled inline-markers.comments.* config (shared with the comment decorations)
   getScanConfig: () => CommentScanConfig;
 }
 
 function _getTreeItem(element: MarkersTreeNode): TreeItem {
   return element;
+}
+
+// the file name shown for a file node
+function fileLabel(uri: string): string {
+  return Uri.parse(uri).fsPath.split(/[\\/]/).at(-1) ?? uri;
 }
 
 // prefers an already-open document (reflects unsaved edits, avoids opening new editors and
@@ -174,9 +179,10 @@ async function readText(uri: string): Promise<string | undefined> {
 const SCAN_CONCURRENCY = 24;
 
 export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreeProvider {
-  const { getBookmarks, getScanConfig } = deps;
+  const { getBookmarks, getBookmarksForUri, getScanConfig } = deps;
   const _onDidChangeTreeData = new EventEmitter<undefined>();
   const onDidChangeTreeData: Event<undefined> = _onDidChangeTreeData.event;
+  const _fire = () => _onDidChangeTreeData.fire(undefined);
   const commentCache = new Map<string, CommentEntry[]>();
   const lineCache = new Map<string, Map<number, string>>();
   let _visible = false;
@@ -215,9 +221,7 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
   }
 
   async function _loadBookmarkUri(uri: string): Promise<void> {
-    const lines = getBookmarks()
-      .filter((b) => b.uri === uri)
-      .map((b) => b.line);
+    const lines = getBookmarksForUri(uri).map((b) => b.line);
     if (lines.length === 0) {
       lineCache.delete(uri);
       return;
@@ -273,14 +277,18 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
       throw e;
     }
 
-    _onDidChangeTreeData.fire(undefined);
+    _fire();
+  }
+
+  // while hidden, refresh* only marks the tree dirty: the next show runs a full rescan
+  function _deferWhileHidden(): boolean {
+    if (_visible) return false;
+    _dirty = true;
+    return true;
   }
 
   async function refreshAll(): Promise<void> {
-    if (!_visible) {
-      _dirty = true;
-      return;
-    }
+    if (_deferWhileHidden()) return;
     // guard against overlapping full scans: a call made while scanning queues exactly one rerun
     if (_scanning) {
       _rescan = true;
@@ -303,44 +311,26 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
       if (_dirty) {
         void refreshAll();
       } else {
-        _onDidChangeTreeData.fire(undefined);
+        _fire();
       }
     }
   }
 
+  // uri undefined: every file's bookmarks may have changed (e.g. clearAll)
   function refreshBookmarks(uri?: string): void {
-    if (!_visible) {
-      _dirty = true;
-      return;
-    }
-    if (uri) {
-      void _loadBookmarkUri(uri).then(() => {
-        _onDidChangeTreeData.fire(undefined);
-      });
-    } else {
-      void _reloadAllBookmarks().then(() => {
-        _onDidChangeTreeData.fire(undefined);
-      });
-    }
+    if (_deferWhileHidden()) return;
+    void (uri ? _loadBookmarkUri(uri) : _reloadAllBookmarks()).then(_fire);
   }
 
   function refreshComments(uri: string): void {
-    if (!_visible) {
-      _dirty = true;
-      return;
-    }
-    void _scanFile(uri).then(() => {
-      _onDidChangeTreeData.fire(undefined);
-    });
+    if (_deferWhileHidden()) return;
+    void _scanFile(uri).then(_fire);
   }
 
   function removeComment(uri: string): void {
-    if (!_visible) {
-      _dirty = true;
-      return;
-    }
+    if (_deferWhileHidden()) return;
     commentCache.delete(uri);
-    _onDidChangeTreeData.fire(undefined);
+    _fire();
   }
 
   function _getBookmarkFiles(): MarkersTreeNode[] {
@@ -353,21 +343,17 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     for (const b of bookmarks) {
       if (!seen.has(b.uri)) {
         seen.add(b.uri);
-        const parts = Uri.parse(b.uri).fsPath.split(/[\\/]/);
-        const label = parts.at(-1) ?? b.uri;
-        fileItems.push(createMarkerFileTreeItem(b.uri, label, "bookmarks"));
+        fileItems.push(createMarkerFileTreeItem(b.uri, fileLabel(b.uri), "bookmarks"));
       }
     }
-    fileItems.sort((a, b) => a.bookmarkUri.localeCompare(b.bookmarkUri));
+    fileItems.sort((a, b) => a.fileUri.localeCompare(b.fileUri));
     return fileItems;
   }
 
   function _getBookmarkItems(uri: string): MarkersTreeNode[] {
-    const bookmarks = getBookmarks()
-      .filter((b) => b.uri === uri)
-      .toSorted((a, b) => a.line - b.line);
+    const lineMap = lineCache.get(uri);
+    const bookmarks = getBookmarksForUri(uri).toSorted((a, b) => a.line - b.line);
     return bookmarks.map((b) => {
-      const lineMap = lineCache.get(b.uri);
       const lineText = lineMap?.get(b.line);
       const label =
         lineText != null ? `L${b.line + 1}: ${lineText}` : `L${b.line + 1}: (unavailable)`;
@@ -380,11 +366,7 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
       return [createPlaceholderTreeItem("No comments found")];
     }
     const uris = [...commentCache.keys()].toSorted();
-    return uris.map((uri) => {
-      const parts = Uri.parse(uri).fsPath.split(/[\\/]/);
-      const label = parts.at(-1) ?? uri;
-      return createMarkerFileTreeItem(uri, label, "comments");
-    });
+    return uris.map((uri) => createMarkerFileTreeItem(uri, fileLabel(uri), "comments"));
   }
 
   function _getCommentItems(uri: string): MarkersTreeNode[] {
@@ -410,8 +392,8 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
 
     if (element.kind === "markerFile") {
       return element.sectionId === "bookmarks"
-        ? _getBookmarkItems(element.bookmarkUri)
-        : _getCommentItems(element.bookmarkUri);
+        ? _getBookmarkItems(element.fileUri)
+        : _getCommentItems(element.fileUri);
     }
 
     return [];

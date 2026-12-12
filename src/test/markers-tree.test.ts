@@ -23,6 +23,7 @@ type Provider = ReturnType<typeof createMarkersTreeProvider>;
 function makeProvider(bms: Bookmark[] = []): Provider {
   return createMarkersTreeProvider({
     getBookmarks: () => bms,
+    getBookmarksForUri: (uri) => bms.filter((b) => b.uri === uri),
     getScanConfig: readCommentScanConfig,
   });
 }
@@ -143,7 +144,7 @@ suite("markers-tree — getChildren()", () => {
     const children = provider.getChildren(createSectionTreeItem("Bookmarks", "bookmarks"));
     assert.strictEqual(children.length, 2);
     assert.ok(children[0].kind === "markerFile" && children[1].kind === "markerFile");
-    assert.ok(children[0].bookmarkUri < children[1].bookmarkUri);
+    assert.ok(children[0].fileUri < children[1].fileUri);
   });
 
   test("bookmark file → items sorted by line ascending", () => {
@@ -192,7 +193,7 @@ suite("markers-tree — comment scanning", () => {
     const [, commentsSection] = provider.getChildren();
     const fileItems = provider.getChildren(commentsSection);
     const fileItem = fileItems.find(
-      (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.bookmarkUri === uri,
+      (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.fileUri === uri,
     );
     assert.ok(fileItem, "should have a file item for the test document");
 
@@ -234,7 +235,7 @@ suite("markers-tree — real bookmark line label", () => {
     const [bookmarksSection] = provider.getChildren();
     const fileItems = provider.getChildren(bookmarksSection);
     const fileItem = fileItems.find(
-      (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.bookmarkUri === uri,
+      (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.fileUri === uri,
     );
     assert.ok(fileItem, "should have a bookmark file item for the test document");
 
@@ -267,7 +268,7 @@ suite("markers-tree — removeComment", () => {
       return provider
         .getChildren(commentsSection)
         .filter((fi): fi is MarkerFileTreeItem => fi.kind === "markerFile")
-        .map((fi) => fi.bookmarkUri);
+        .map((fi) => fi.fileUri);
     };
     assert.ok(commentFileUris().includes(uri), "file should be listed before removal");
 
@@ -302,7 +303,7 @@ suite("markers-tree — binary file skipping", () => {
       const [, commentsSection] = provider.getChildren();
       const fileItems = provider.getChildren(commentsSection);
       const found = fileItems.some(
-        (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.bookmarkUri === uri,
+        (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.fileUri === uri,
       );
       assert.ok(!found, "binary file should not appear in the comments section");
     } finally {
@@ -331,7 +332,7 @@ suite("markers-tree — lazy loading", () => {
     const [bookmarksSection] = provider.getChildren();
     const fileItem = provider
       .getChildren(bookmarksSection)
-      .find((fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.bookmarkUri === uri);
+      .find((fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.fileUri === uri);
     assert.ok(fileItem, "should have a bookmark file item for the test document");
     return provider.getChildren(fileItem).map((i) => i.label);
   }
