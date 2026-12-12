@@ -10,6 +10,7 @@ import {
   BookmarkItemTreeItem,
   createMarkersTreeProvider,
 } from "./markers-tree";
+import { createTextChangeHandler } from "./text-change-handler";
 import { Bookmark } from "./types";
 
 export let activationDuration = -1;
@@ -78,6 +79,13 @@ export function activate(context: ExtensionContext) {
   context.subscriptions.push({ dispose: () => pipeline.dispose() });
   const { updateDiagnosticsOnly, scheduleUpdate, scheduleDiagnosticsUpdate } = pipeline;
 
+  const onTextChange = createTextChangeHandler({
+    diagLine,
+    bookmarkManager,
+    scheduleUpdate: () => scheduleUpdate(),
+    getActiveEditor: () => window.activeTextEditor,
+  });
+
   onBookmarksChanged = (uri?) => {
     if (uri) markersTreeProvider.refreshBookmarks(uri);
     else markersTreeProvider.refreshBookmarks();
@@ -95,18 +103,7 @@ export function activate(context: ExtensionContext) {
       bookmarkManager.updateDecorations(editor);
       scheduleUpdate(true);
     }),
-    workspace.onDidChangeTextDocument((e) => {
-      if (e.document === window.activeTextEditor?.document) {
-        if (
-          e.contentChanges.length > 0 &&
-          e.contentChanges.every((c) => c.range.isSingleLine && !c.text.includes("\n"))
-        ) {
-          diagLine.showLineDecoratorForDocument(e.document.uri);
-        }
-        scheduleUpdate();
-      }
-      void bookmarkManager.shiftBookmarks(e.document.uri.toString(), e);
-    }),
+    workspace.onDidChangeTextDocument((e) => void onTextChange(e)),
     workspace.onDidCloseTextDocument((doc) => {
       better.removeForDocument(doc.uri);
       diagLine.removeForTextDocument(doc.uri);
