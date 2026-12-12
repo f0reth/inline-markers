@@ -25,12 +25,7 @@ export function activate(context: ExtensionContext) {
 
   const better = createBetterComments();
 
-  // assigned once the markers tree is created below. It must stay `let`: as a `const` declared
-  // there, the callback passed to createBookmarkManager would reference it before definition.
-  // oxlint-disable-next-line prefer-const
-  let onBookmarksChanged: ((uri?: string) => void) | undefined;
-
-  const bookmarkManager = createBookmarkManager(context, (uri?) => onBookmarksChanged?.(uri));
+  const bookmarkManager = createBookmarkManager(context);
   context.subscriptions.push({ dispose: () => bookmarkManager.dispose() });
 
   const markersTreeProvider = createMarkersTreeProvider({
@@ -88,17 +83,19 @@ export function activate(context: ExtensionContext) {
     getActiveEditor: () => window.activeTextEditor,
   });
 
-  onBookmarksChanged = (uri?) => {
-    if (uri) markersTreeProvider.refreshBookmarks(uri);
-    else markersTreeProvider.refreshBookmarks();
+  context.subscriptions.push(
+    bookmarkManager.onDidChange((uri) => {
+      if (uri) markersTreeProvider.refreshBookmarks(uri);
+      else markersTreeProvider.refreshBookmarks();
 
-    // ブックマーク行の診断ガターアイコン抑制を即時に再計算する。
-    // uri 指定なし（全削除）はすべてのファイルが対象なのでアクティブエディタを常に更新する。
-    const active = window.activeTextEditor;
-    if (active && (uri === undefined || uri === active.document.uri.toString())) {
-      updateDiagnosticsOnly(active);
-    }
-  };
+      // ブックマーク行の診断ガターアイコン抑制を即時に再計算する。
+      // uri 指定なし（全削除）はすべてのファイルが対象なのでアクティブエディタを常に更新する。
+      const active = window.activeTextEditor;
+      if (active && (uri === undefined || uri === active.document.uri.toString())) {
+        updateDiagnosticsOnly(active);
+      }
+    }),
+  );
 
   context.subscriptions.push(
     window.onDidChangeActiveTextEditor((editor) => {

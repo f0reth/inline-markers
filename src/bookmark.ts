@@ -1,5 +1,6 @@
 import {
   DecorationOptions,
+  EventEmitter,
   ExtensionContext,
   Position,
   Range,
@@ -61,7 +62,9 @@ function jump(bookmark: Bookmark): void {
 
 type BookmarkContext = Pick<ExtensionContext, "asAbsolutePath" | "workspaceState">;
 
-export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?: string) => void) {
+export function createBookmarkManager(context: BookmarkContext) {
+  // fires the uri whose bookmarks changed, or undefined when every file may be affected
+  const _onDidChange = new EventEmitter<string | undefined>();
   const gutterDeco: TextEditorDecorationType = window.createTextEditorDecorationType({
     gutterIconPath: context.asAbsolutePath("images/bookmark.svg"),
     gutterIconSize: "80%",
@@ -95,7 +98,7 @@ export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?
       shiftNotifyTimer = undefined;
       const uris = [...pendingShiftUris];
       pendingShiftUris.clear();
-      for (const u of uris) onChanged(u);
+      for (const u of uris) _onDidChange.fire(u);
     }, 300);
   }
 
@@ -123,7 +126,7 @@ export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?
     rebuildIndex();
     await persist();
     updateDecorations(window.activeTextEditor);
-    onChanged(uri);
+    _onDidChange.fire(uri);
   }
 
   async function toggle(uriStr: string, line: number): Promise<void> {
@@ -198,9 +201,11 @@ export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?
   function dispose(): void {
     if (shiftNotifyTimer) clearTimeout(shiftNotifyTimer);
     gutterDeco.dispose();
+    _onDidChange.dispose();
   }
 
   return {
+    onDidChange: _onDidChange.event,
     getBookmarks: () => bookmarks,
     updateDecorations,
     toggle,

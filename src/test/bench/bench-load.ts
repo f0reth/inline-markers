@@ -77,10 +77,10 @@ export async function runLoadBench() {
   diagLine.updateSettings(DIAG_LINE_SETTINGS);
   const realBetter = createBetterComments();
   const probe = createUpdateProbe(realBetter);
-  const bookmarkManager = createBookmarkManager(
-    { ...benchContext, workspaceState: createMemoryMemento() },
-    () => {},
-  );
+  const bookmarkManager = createBookmarkManager({
+    ...benchContext,
+    workspaceState: createMemoryMemento(),
+  });
 
   const collection = vscode.languages.createDiagnosticCollection("bench-load");
 
