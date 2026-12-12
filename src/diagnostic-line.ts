@@ -6,8 +6,12 @@ import {
   TextEditor,
   TextEditorDecorationType,
   Uri,
+  WorkspaceConfiguration,
   window,
 } from "vscode";
+
+import { DEFAULT_DIAGNOSTIC_LINE_SETTINGS } from "./configurations";
+import { DiagnosticCollapseMode, IDiagnosticLineSettings } from "./types";
 
 // the line-end Range is built when rendering, against the document as it is at that moment
 export interface ILineOptions {
@@ -16,16 +20,22 @@ export interface ILineOptions {
   line: number;
 }
 
-export type DiagnosticCollapseMode = "concat" | "highest";
+export type { DiagnosticCollapseMode, IDiagnosticLineSettings } from "./types";
 
-export interface IDiagnosticLineSettings {
-  showLine: boolean;
-  errorLabelBg: string;
-  warnLabelBg: string;
-  errFontColor: string;
-  warnFontColor: string;
-  maxLineLength: number;
-  collapseMode: DiagnosticCollapseMode;
+// config is the `inline-markers` section
+export function readDiagnosticLineSettings(
+  config: WorkspaceConfiguration,
+): IDiagnosticLineSettings {
+  const d = DEFAULT_DIAGNOSTIC_LINE_SETTINGS;
+  return {
+    showLine: config.get("diagnosticLine.enabled", d.showLine),
+    errorLabelBg: config.get("diagnosticLine.errorLabelBg", d.errorLabelBg),
+    warnLabelBg: config.get("diagnosticLine.warnLabelBg", d.warnLabelBg),
+    errFontColor: config.get("diagnosticLine.errFontColor", d.errFontColor),
+    warnFontColor: config.get("diagnosticLine.warnFontColor", d.warnFontColor),
+    maxLineLength: config.get("diagnosticLine.maxLineLength", d.maxLineLength),
+    collapseMode: config.get("diagnosticLine.collapseMode", d.collapseMode),
+  };
 }
 
 // Collapse diagnostics to at most one entry per line. Only Error / Warning are
@@ -78,15 +88,8 @@ function createDeco(bgColor: string, color: string) {
 export function createDiagnosticLine() {
   const lineDecorators = new Map<DiagnosticSeverity, TextEditorDecorationType>();
   const lineOpts = new Map<string, ILineOptions[]>();
-  let settings: IDiagnosticLineSettings = {
-    showLine: false,
-    errorLabelBg: "#d32f2f88",
-    warnLabelBg: "#ff980088",
-    errFontColor: "#efefef",
-    warnFontColor: "#000000",
-    maxLineLength: 0,
-    collapseMode: "concat",
-  };
+  // nothing is drawn until updateSettings() turns showLine on
+  let settings: IDiagnosticLineSettings = { ...DEFAULT_DIAGNOSTIC_LINE_SETTINGS, showLine: false };
 
   function updateSettings(newSettings: IDiagnosticLineSettings) {
     settings = newSettings;

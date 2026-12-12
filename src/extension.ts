@@ -1,8 +1,8 @@
-import { ExtensionContext, commands, languages, window, workspace } from "vscode";
+import { ExtensionContext, Uri, commands, languages, window, workspace } from "vscode";
 
 import { createBookmarkManager } from "./bookmark";
 import { createBetterComments } from "./comments";
-import { DiagnosticCollapseMode, createDiagnosticLine } from "./diagnostic-line";
+import { createDiagnosticLine, readDiagnosticLineSettings } from "./diagnostic-line";
 import { createDiagnosticPipeline } from "./diagnostic-pipeline";
 import { createGutterDecorators } from "./gutter";
 import {
@@ -18,17 +18,11 @@ export let activationDuration = -1;
 export function activate(context: ExtensionContext) {
   const _activateStart = performance.now();
   const gutters = createGutterDecorators(context);
-  context.subscriptions.push({ dispose: () => gutters.dispose() });
-
   const diagLine = createDiagnosticLine();
-  context.subscriptions.push({ dispose: () => diagLine.dispose() });
-
   const better = createBetterComments();
-
   const bookmarkManager = createBookmarkManager(context, {
     getActiveEditor: () => window.activeTextEditor,
   });
-  context.subscriptions.push({ dispose: () => bookmarkManager.dispose() });
 
   const markersTreeProvider = createMarkersTreeProvider({
     getBookmarks: bookmarkManager.getBookmarks,
@@ -53,16 +47,9 @@ export function activate(context: ExtensionContext) {
   function updateSettings() {
     const config = workspace.getConfiguration("inline-markers");
     gutterEnabled = config.get("gutter.enabled", true);
-    diagLineEnabled = config.get("diagnosticLine.enabled", true);
-    diagLine.updateSettings({
-      showLine: diagLineEnabled,
-      errorLabelBg: config.get("diagnosticLine.errorLabelBg", "#d32f2f88"),
-      warnLabelBg: config.get("diagnosticLine.warnLabelBg", "#ff980088"),
-      errFontColor: config.get("diagnosticLine.errFontColor", "#efefef"),
-      warnFontColor: config.get("diagnosticLine.warnFontColor", "#000000"),
-      maxLineLength: config.get("diagnosticLine.maxLineLength", 120),
-      collapseMode: config.get<DiagnosticCollapseMode>("diagnosticLine.collapseMode", "concat"),
-    });
+    const lineSettings = readDiagnosticLineSettings(config);
+    diagLineEnabled = lineSettings.showLine;
+    diagLine.updateSettings(lineSettings);
   }
 
   updateSettings();
@@ -76,7 +63,7 @@ export function activate(context: ExtensionContext) {
     isDiagLineEnabled: () => diagLineEnabled,
     getActiveEditor: () => window.activeTextEditor,
   });
-  context.subscriptions.push({ dispose: () => pipeline.dispose() });
+  context.subscriptions.push(gutters, diagLine, bookmarkManager, pipeline, better);
   const { updateDiagnosticsOnly, scheduleUpdate, scheduleDiagnosticsUpdate } = pipeline;
 
   const onTextChange = createTextChangeHandler({
@@ -85,6 +72,12 @@ export function activate(context: ExtensionContext) {
     scheduleUpdate: () => scheduleUpdate(),
     getActiveEditor: () => window.activeTextEditor,
   });
+
+  // drops the per-document caches of a closed, deleted or renamed-away document
+  function forgetDocument(uri: Uri) {
+    better.removeForDocument(uri);
+    diagLine.removeForTextDocument(uri);
+  }
 
   context.subscriptions.push(
     bookmarkManager.onDidChange((uri) => {
@@ -105,10 +98,7 @@ export function activate(context: ExtensionContext) {
       scheduleUpdate(true);
     }),
     workspace.onDidChangeTextDocument((e) => void onTextChange(e)),
-    workspace.onDidCloseTextDocument((doc) => {
-      better.removeForDocument(doc.uri);
-      diagLine.removeForTextDocument(doc.uri);
-    }),
+    workspace.onDidCloseTextDocument((doc) => forgetDocument(doc.uri)),
     workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration("inline-markers")) return;
       updateSettings();
@@ -121,7 +111,6 @@ export function activate(context: ExtensionContext) {
       scheduleUpdate(true);
     }),
     languages.onDidChangeDiagnostics(() => scheduleDiagnosticsUpdate()),
-    { dispose: () => better.dispose() },
   );
 
   context.subscriptions.push(
@@ -130,15 +119,13 @@ export function activate(context: ExtensionContext) {
     }),
     workspace.onDidDeleteFiles((e) => {
       for (const file of e.files) {
-        better.removeForDocument(file);
-        diagLine.removeForTextDocument(file);
+        forgetDocument(file);
         markersTreeProvider.removeComment(file.toString());
       }
     }),
     workspace.onDidRenameFiles((e) => {
       for (const { oldUri, newUri } of e.files) {
-        better.removeForDocument(oldUri);
-        diagLine.removeForTextDocument(oldUri);
+        forgetDocument(oldUri);
         markersTreeProvider.removeComment(oldUri.toString());
         markersTreeProvider.refreshComments(newUri.toString());
       }

@@ -1,4 +1,18 @@
-import { TagConfig } from "./types";
+import { IDiagnosticLineSettings, TagConfig } from "./types";
+
+// Plain data only: src/test/bench/scanner-runner.ts imports this module in plain Node, so it
+// must not depend on vscode.
+
+// Fallbacks for `inline-markers.diagnosticLine.*` — mirrors the package.json defaults.
+export const DEFAULT_DIAGNOSTIC_LINE_SETTINGS: IDiagnosticLineSettings = {
+  showLine: true,
+  errorLabelBg: "#d32f2f88",
+  warnLabelBg: "#ff980088",
+  errFontColor: "#efefef",
+  warnFontColor: "#000000",
+  maxLineLength: 120,
+  collapseMode: "concat",
+};
 
 // Fallback defaults for `inline-markers.comments.tags` — mirrors the package.json default.
 // Order defines match priority (earlier wins). Word tags (TODO, FIXME) also appear in the
