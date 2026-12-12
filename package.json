@@ -1,8 +1,7 @@
 {
   "name": "inline-markers",
   "displayName": "Inline Markers",
-  "icon": "images/icon.png",
-  "version": "0.1.2",
+  "version": "1.0.0",
   "description": "",
   "categories": [
     "Other"
@@ -272,6 +271,7 @@
   "activationEvents": [
     "onLanguage"
   ],
+  "icon": "images/icon.png",
   "engines": {
     "vscode": "^1.115.0"
   }

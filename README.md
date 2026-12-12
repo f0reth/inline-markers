@@ -35,13 +35,13 @@
 
 ### ブックマーク
 
-| 操作                           | コマンド                                     | ショートカット     |
-| ------------------------------ | -------------------------------------------- | ------------------ |
-| ブックマークの追加/削除        | `Inline Markers: Toggle Bookmark`            | `Ctrl+Alt+K`       |
-| 次のブックマークへ移動         | `Inline Markers: Next Bookmark`              | `Ctrl+Alt+L`       |
-| 前のブックマークへ移動         | `Inline Markers: Previous Bookmark`          | `Ctrl+Alt+J`       |
-| 現在のファイルのブックマーク削除 | `Inline Markers: Clear File Bookmarks`       | `Ctrl+Alt+Shift+K` |
-| すべてのブックマークを削除     | `Inline Markers: Clear All Bookmarks`        | なし               |
+| 操作                             | コマンド                               | ショートカット     |
+| -------------------------------- | -------------------------------------- | ------------------ |
+| ブックマークの追加/削除          | `Inline Markers: Toggle Bookmark`      | `Ctrl+Alt+K`       |
+| 次のブックマークへ移動           | `Inline Markers: Next Bookmark`        | `Ctrl+Alt+L`       |
+| 前のブックマークへ移動           | `Inline Markers: Previous Bookmark`    | `Ctrl+Alt+J`       |
+| 現在のファイルのブックマーク削除 | `Inline Markers: Clear File Bookmarks` | `Ctrl+Alt+Shift+K` |
+| すべてのブックマークを削除       | `Inline Markers: Clear All Bookmarks`  | なし               |
 
 - エディタの右クリックメニューからもトグルできます。
 - ブックマークした行ではガーターの診断アイコンは表示されず、ブックマークアイコンが優先されます（診断メッセージは行末に表示されます）。
@@ -63,22 +63,22 @@ TypeScript や ESLint などの言語サーバーから報告される問題を�
 - **ガーターアイコン**: 行番号のすぐ横に色付きのアイコンが表示されます。
   - 🔴 エラー, 🟡 警告, 🔵 情報, ⚪ ヒント
 - **インラインメッセージ**: エラー内容が該当行の末尾に背景色付きで表示されます。波線の上にマウスを乗せなくても、コードを読みながら瞬時にエラー内容を把握できます。
-- 同じ行に複数の診断がある場合は、`collapseMode` で全件を ` / ` 区切りで連結（`concat`）するか、最も重大なもののみ表示（`highest`）するかを選べます。
+- 同じ行に複数の診断がある場合は、`collapseMode` で全件を `/` 区切りで連結（`concat`）するか、最も重大なもののみ表示（`highest`）するかを選べます。
 
 ## 設定
 
 VS Code の設定画面 (`Ctrl+,`) から、表示のカスタマイズが可能です：
 
-| 設定                                         | 既定値      | 説明                                                                                                                                |
-| -------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `inline-markers.gutter.enabled`              | `true`      | ガーターアイコンの有効/無効。                                                                                                       |
-| `inline-markers.diagnosticLine.enabled`      | `true`      | インラインメッセージの有効/無効。                                                                                                   |
-| `inline-markers.diagnosticLine.errorLabelBg` | `#d32f2f88` | エラーメッセージの背景色。                                                                                                          |
-| `inline-markers.diagnosticLine.warnLabelBg`  | `#ff980088` | 警告メッセージの背景色。                                                                                                            |
-| `inline-markers.diagnosticLine.errFontColor` | `#efefef`   | エラーメッセージの文字色。                                                                                                          |
-| `inline-markers.diagnosticLine.warnFontColor` | `#000000`  | 警告メッセージの文字色。                                                                                                            |
-| `inline-markers.diagnosticLine.maxLineLength` | `120`      | 診断メッセージの最大長。                                                                                                            |
-| `inline-markers.diagnosticLine.collapseMode` | `concat`    | 同一行に複数の診断がある場合の表示方法。`concat`: すべてを ` / ` で連結、`highest`: 最も重大なもののみ。                            |
-| `inline-markers.comments.tags`               | 上記5タグ   | ハイライトするコメントタグの定義。`{ tag, color, bold?, italic?, strikethrough?, underline? }` の配列で、配列順がマッチ優先度になります。語タグ（例: `TODO`）はサイドバーにも表示されます。 |
-| `inline-markers.comments.exclude`            | `**/*.md`, `**/*.mdx` | コメントのハイライトとスキャンを無効化するファイルの glob パターン。                                                       |
-| `inline-markers.comments.multilineComments`  | `true`      | ブロックコメント（`/* */`）と JSDoc（`/** */`）内のハイライトの有効/無効。                                                         |
+| 設定                                          | 既定値                | 説明                                                                                                                                                                                        |
+| --------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inline-markers.gutter.enabled`               | `true`                | ガーターアイコンの有効/無効。                                                                                                                                                               |
+| `inline-markers.diagnosticLine.enabled`       | `true`                | インラインメッセージの有効/無効。                                                                                                                                                           |
+| `inline-markers.diagnosticLine.errorLabelBg`  | `#d32f2f88`           | エラーメッセージの背景色。                                                                                                                                                                  |
+| `inline-markers.diagnosticLine.warnLabelBg`   | `#ff980088`           | 警告メッセージの背景色。                                                                                                                                                                    |
+| `inline-markers.diagnosticLine.errFontColor`  | `#efefef`             | エラーメッセージの文字色。                                                                                                                                                                  |
+| `inline-markers.diagnosticLine.warnFontColor` | `#000000`             | 警告メッセージの文字色。                                                                                                                                                                    |
+| `inline-markers.diagnosticLine.maxLineLength` | `120`                 | 診断メッセージの最大長。                                                                                                                                                                    |
+| `inline-markers.diagnosticLine.collapseMode`  | `concat`              | 同一行に複数の診断がある場合の表示方法。`concat`: すべてを `/` で連結、`highest`: 最も重大なもののみ。                                                                                      |
+| `inline-markers.comments.tags`                | 上記5タグ             | ハイライトするコメントタグの定義。`{ tag, color, bold?, italic?, strikethrough?, underline? }` の配列で、配列順がマッチ優先度になります。語タグ（例: `TODO`）はサイドバーにも表示されます。 |
+| `inline-markers.comments.exclude`             | `**/*.md`, `**/*.mdx` | コメントのハイライトとスキャンを無効化するファイルの glob パターン。                                                                                                                        |
+| `inline-markers.comments.multilineComments`   | `true`                | ブロックコメント（`/* */`）と JSDoc（`/** */`）内のハイライトの有効/無効。                                                                                                                  |
