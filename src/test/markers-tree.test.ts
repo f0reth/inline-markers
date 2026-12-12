@@ -312,7 +312,64 @@ suite("markers-tree — lazy loading", () => {
     provider.refreshBookmarks();
     provider.refreshComments("file:///test.ts");
     provider.removeComment("file:///test.ts");
+    void provider.refreshAll();
     assert.strictEqual(fired, false);
+  });
+
+  // The test host opens no workspace folder, so findFiles finds nothing; whether a full rescan
+  // ran is observed through the bookmark line text, which only a scan loads.
+  function bookmarkLabels(provider: Provider, uri: string) {
+    const [bookmarksSection] = provider.getChildren();
+    const fileItem = provider
+      .getChildren(bookmarksSection)
+      .find((fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.bookmarkUri === uri);
+    assert.ok(fileItem, "should have a bookmark file item for the test document");
+    return provider.getChildren(fileItem).map((i) => i.label);
+  }
+
+  async function openBookmarkTarget() {
+    const doc = await vscode.workspace.openTextDocument({
+      content: "first\n  added while hidden  \nthird",
+      language: "typescript",
+    });
+    return doc.uri.toString();
+  }
+
+  test("refreshAll while hidden rescans on the next show", async () => {
+    const bms: Bookmark[] = [];
+    const provider = createMarkersTreeProvider(() => bms);
+
+    const initial = waitForRefresh(provider);
+    provider.setVisible(true);
+    await initial;
+    provider.setVisible(false);
+
+    const uri = await openBookmarkTarget();
+    bms.push({ uri, line: 1 });
+    void provider.refreshAll();
+
+    const shown = waitForRefresh(provider);
+    provider.setVisible(true);
+    await shown;
+    assert.deepStrictEqual(bookmarkLabels(provider, uri), ["L2: added while hidden"]);
+  });
+
+  test("refreshAll while hidden during a scan rescans on the next show", async () => {
+    const bms: Bookmark[] = [];
+    const provider = createMarkersTreeProvider(() => bms);
+
+    provider.setVisible(true); // starts the first scan, which is still running below
+    provider.setVisible(false);
+    void provider.refreshAll();
+    await waitForRefresh(provider); // the first scan finishes
+
+    const uri = await openBookmarkTarget();
+    bms.push({ uri, line: 1 });
+
+    const shown = waitForRefresh(provider);
+    provider.setVisible(true);
+    await shown;
+    assert.deepStrictEqual(bookmarkLabels(provider, uri), ["L2: added while hidden"]);
   });
 });
 

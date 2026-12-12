@@ -257,34 +257,41 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
   }
 
   async function _doRefreshAll(): Promise<void> {
-    const cfg = readScanConfig();
+    // cleared before scanning, so a refresh requested while this scan runs (and the view is
+    // hidden) keeps _dirty set and triggers another full scan on the next show
+    _dirty = false;
+    try {
+      const cfg = readScanConfig();
 
-    const searchExclude = workspace
-      .getConfiguration("search")
-      .get<Record<string, boolean>>("exclude", {});
-    const searchKeys = Object.entries(searchExclude)
-      .filter(([, v]) => v)
-      .map(([k]) => k);
+      const searchExclude = workspace
+        .getConfiguration("search")
+        .get<Record<string, boolean>>("exclude", {});
+      const searchKeys = Object.entries(searchExclude)
+        .filter(([, v]) => v)
+        .map(([k]) => k);
 
-    const allExcludes = [...cfg.excludeGlobs, ...searchKeys];
-    const excludeGlob = allExcludes.length > 0 ? `{${allExcludes.join(",")}}` : undefined;
-    const files = await workspace.findFiles("**/*", excludeGlob);
+      const allExcludes = [...cfg.excludeGlobs, ...searchKeys];
+      const excludeGlob = allExcludes.length > 0 ? `{${allExcludes.join(",")}}` : undefined;
+      const files = await workspace.findFiles("**/*", excludeGlob);
 
-    commentCache.clear();
-    for (let i = 0; i < files.length; i += SCAN_CONCURRENCY) {
-      const chunk = files.slice(i, i + SCAN_CONCURRENCY);
-      await Promise.all(chunk.map((f) => _scanFileInto(f.toString(), cfg)));
+      commentCache.clear();
+      for (let i = 0; i < files.length; i += SCAN_CONCURRENCY) {
+        const chunk = files.slice(i, i + SCAN_CONCURRENCY);
+        await Promise.all(chunk.map((f) => _scanFileInto(f.toString(), cfg)));
+      }
+
+      await _reloadAllBookmarks();
+    } catch (e) {
+      _dirty = true; // a failed scan is retried on the next show
+      throw e;
     }
 
-    await _reloadAllBookmarks();
-
-    _dirty = false;
     _onDidChangeTreeData.fire(undefined);
   }
 
   async function refreshAll(): Promise<void> {
     if (!_visible) {
-      _onDidChangeTreeData.fire(undefined);
+      _dirty = true;
       return;
     }
     // guard against overlapping full scans: a call made while scanning queues exactly one rerun
