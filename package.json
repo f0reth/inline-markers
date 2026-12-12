@@ -1,6 +1,7 @@
 {
   "name": "inline-markers",
   "displayName": "Inline Markers",
+  "icon": "images/icon.png",
   "version": "0.1.2",
   "description": "",
   "categories": [
