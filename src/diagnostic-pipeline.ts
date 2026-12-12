@@ -1,12 +1,4 @@
-import {
-  DecorationOptions,
-  DiagnosticSeverity,
-  Range,
-  TextEditor,
-  TextEditorDecorationType,
-  Uri,
-  languages,
-} from "vscode";
+import { DecorationOptions, Range, TextEditor, Uri, languages } from "vscode";
 
 import { createBetterComments } from "./comments";
 import { ILineOptions, createDiagnosticLine } from "./diagnostic-line";
@@ -34,17 +26,10 @@ interface DiagnosticItem extends SplitDiagnosticInput {
 
 // extension.ts の診断更新パイプライン（ガター + インライン行 + コメント）をまとめたファクトリ。
 // 振り分けの中核は純粋関数 splitDiagnostics に委譲し、ここは VS Code API への配線に徹する。
-// 状態（gutterPairs / timeout / diagTimeout）はクロージャに閉じ込め、
+// 状態（timeout / diagTimeout）はクロージャに閉じ込め、
 // 外部依存（gutters / diagLine / better / ブックマーク / enabled フラグ / アクティブエディタ）は注入する。
 export function createDiagnosticPipeline(deps: PipelineDeps) {
   const { gutters, diagLine, better, getBookmarkedLines } = deps;
-
-  const gutterPairs: [TextEditorDecorationType, DiagnosticSeverity][] = [
-    [gutters.errorGutter, DiagnosticSeverity.Error],
-    [gutters.warnGutter, DiagnosticSeverity.Warning],
-    [gutters.infoGutter, DiagnosticSeverity.Information],
-    [gutters.hintGutter, DiagnosticSeverity.Hint],
-  ];
 
   function updateDiagnosticsOnly(editor: TextEditor | undefined) {
     if (!editor) return;
@@ -69,7 +54,7 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
       diagLineEnabled,
     );
 
-    for (const [gutter, severity] of gutterPairs) {
+    for (const [severity, gutter] of gutters.bySeverity) {
       const matched = gutterBySeverity.get(severity) ?? [];
       const decorations: DecorationOptions[] = gutterEnabled
         ? matched.map((d) => ({ range: d.range, hoverMessage: d.message }))
