@@ -35,7 +35,7 @@ function createMemoryMemento(): vscode.Memento {
 
 // デバウンス後に実行される updateAll の所要時間と回数を、本体コードに計測処理を混ぜずに取る。
 // scheduleUpdate のタイマーは getActiveEditor() を呼んでから updateAll を実行し、updateAll は
-// showForDocument で終わるので、この 2 点を包んで区間を測る。
+// showForEditor で終わるので、この 2 点を包んで区間を測る。
 function createUpdateProbe(real: ReturnType<typeof createBetterComments>) {
   let executed = 0;
   let startedAt = 0;
@@ -44,8 +44,8 @@ function createUpdateProbe(real: ReturnType<typeof createBetterComments>) {
 
   const better: ReturnType<typeof createBetterComments> = {
     ...real,
-    showForDocument: (uri) => {
-      real.showForDocument(uri);
+    showForEditor: (editor) => {
+      real.showForEditor(editor);
       executed++;
       durations.push(performance.now() - startedAt);
       const r = resolveNext;
@@ -66,7 +66,7 @@ function createUpdateProbe(real: ReturnType<typeof createBetterComments>) {
       executed = 0;
       durations = [];
     },
-    // 次回の updateAll 完了（= showForDocument 呼び出し）を待つ Promise を張る。
+    // 次回の updateAll 完了（= showForEditor 呼び出し）を待つ Promise を張る。
     waitForNext: () => new Promise<void>((resolve) => (resolveNext = resolve)),
   };
 }
@@ -79,7 +79,7 @@ export async function runLoadBench() {
   const probe = createUpdateProbe(realBetter);
   const bookmarkManager = createBookmarkManager(
     { ...benchContext, workspaceState: createMemoryMemento() },
-    () => {},
+    { getActiveEditor: () => vscode.window.activeTextEditor },
   );
 
   const collection = vscode.languages.createDiagnosticCollection("bench-load");

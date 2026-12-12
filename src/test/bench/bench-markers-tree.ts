@@ -2,6 +2,7 @@ import * as assert from "node:assert";
 
 import * as vscode from "vscode";
 
+import { readCommentScanConfig } from "../../comment-config";
 import { MarkersTreeNode, createMarkersTreeProvider } from "../../markers-tree";
 import { BenchResult, measure, printResults } from "./stats";
 
@@ -11,7 +12,11 @@ import { BenchResult, measure, printResults } from "./stats";
 export async function runMarkersTreeBench() {
   assert.ok(vscode.workspace.workspaceFolders?.length, "bench workspace is not opened");
 
-  const provider = createMarkersTreeProvider(() => []);
+  const provider = createMarkersTreeProvider({
+    getBookmarks: () => [],
+    getBookmarksForUri: () => [],
+    getScanConfig: readCommentScanConfig,
+  });
 
   // 表示状態にすると初回の全走査が始まり、完了時に onDidChangeTreeData が発火する
   const firstScan = new Promise<void>((resolve) => {
@@ -29,7 +34,7 @@ export async function runMarkersTreeBench() {
   assert.ok(commentsSection);
   const listed = provider
     .getChildren(commentsSection)
-    .flatMap((n) => (n.kind === "markerFile" ? [n.bookmarkUri] : []));
+    .flatMap((n) => (n.kind === "markerFile" ? [n.fileUri] : []));
   assert.ok(listed.length > 0, "workspace should contain TODO/FIXME comments");
   // 除外（comments.exclude の *.md、search.exclude の node_modules）が効いていること
   assert.ok(

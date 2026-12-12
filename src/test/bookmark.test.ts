@@ -23,6 +23,10 @@ function makeContext() {
   };
 }
 
+function makeManager(ctx: ReturnType<typeof makeContext>) {
+  return createBookmarkManager(ctx, { getActiveEditor: () => vscode.window.activeTextEditor });
+}
+
 const URI_A = "file:///workspace/a.ts";
 const URI_B = "file:///workspace/b.ts";
 
@@ -31,7 +35,7 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 suite("BookmarkManager — toggle", () => {
   test("toggle adds a bookmark on first call", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await mgr.toggle(URI_A, 5);
     const stored = ctx.workspaceState.get<Bookmark[]>("inline-markers.bookmarks", []);
     assert.strictEqual(stored.length, 1);
@@ -42,7 +46,7 @@ suite("BookmarkManager — toggle", () => {
 
   test("toggle removes an existing bookmark on second call", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await mgr.toggle(URI_A, 5);
     await mgr.toggle(URI_A, 5);
     const stored = ctx.workspaceState.get<Bookmark[]>("inline-markers.bookmarks", []);
@@ -52,7 +56,7 @@ suite("BookmarkManager — toggle", () => {
 
   test("toggle on different lines creates independent bookmarks", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await mgr.toggle(URI_A, 3);
     await mgr.toggle(URI_A, 10);
     const stored = ctx.workspaceState.get<Bookmark[]>("inline-markers.bookmarks", []);
@@ -62,7 +66,7 @@ suite("BookmarkManager — toggle", () => {
 
   test("toggle on different URIs creates independent bookmarks", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await mgr.toggle(URI_A, 0);
     await mgr.toggle(URI_B, 0);
     const stored = ctx.workspaceState.get<Bookmark[]>("inline-markers.bookmarks", []);
@@ -72,7 +76,7 @@ suite("BookmarkManager — toggle", () => {
 
   test("toggling a bookmark in file A does not affect file B", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await mgr.toggle(URI_A, 1);
     await mgr.toggle(URI_B, 1);
     await mgr.toggle(URI_A, 1);
@@ -86,7 +90,7 @@ suite("BookmarkManager — toggle", () => {
 suite("BookmarkManager — clearAll", () => {
   test("clearAll removes all bookmarks across files", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await mgr.toggle(URI_A, 0);
     await mgr.toggle(URI_B, 5);
     await mgr.clearAll();
@@ -97,7 +101,7 @@ suite("BookmarkManager — clearAll", () => {
 
   test("clearAll on empty store does not throw", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await assert.doesNotReject(() => mgr.clearAll());
     mgr.dispose();
   });
@@ -106,7 +110,7 @@ suite("BookmarkManager — clearAll", () => {
 suite("BookmarkManager — clearFile", () => {
   test("clearFile removes only bookmarks for the target URI", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await mgr.toggle(URI_A, 1);
     await mgr.toggle(URI_A, 2);
     await mgr.toggle(URI_B, 3);
@@ -121,7 +125,7 @@ suite("BookmarkManager — clearFile", () => {
 suite("BookmarkManager — deleteBookmark", () => {
   test("deleteBookmark removes a single bookmark", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await mgr.toggle(URI_A, 5);
     await mgr.toggle(URI_A, 10);
     const stored = ctx.workspaceState.get<Bookmark[]>("inline-markers.bookmarks", []);
@@ -135,7 +139,7 @@ suite("BookmarkManager — deleteBookmark", () => {
 suite("BookmarkManager — getBookmarkedLines", () => {
   test("getBookmarkedLines returns Set of lines for a URI", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await mgr.toggle(URI_A, 3);
     await mgr.toggle(URI_A, 7);
     const lines = mgr.getBookmarkedLines(vscode.Uri.parse(URI_A));
@@ -147,34 +151,32 @@ suite("BookmarkManager — getBookmarkedLines", () => {
 
   test("getBookmarkedLines returns empty set for URI with no bookmarks", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     const lines = mgr.getBookmarkedLines(vscode.Uri.parse(URI_A));
     assert.strictEqual(lines.size, 0);
+    mgr.dispose();
+  });
+
+  test("getBookmarksForUri returns only that file's bookmarks", async () => {
+    const ctx = makeContext();
+    const mgr = makeManager(ctx);
+    await mgr.toggle(URI_A, 3);
+    await mgr.toggle(URI_B, 1);
+    await mgr.toggle(URI_A, 7);
+    assert.deepStrictEqual(
+      mgr.getBookmarksForUri(URI_A).map((b) => b.line),
+      [3, 7],
+    );
+    assert.deepStrictEqual(mgr.getBookmarksForUri("file:///workspace/none.ts"), []);
     mgr.dispose();
   });
 
   test("getBookmarkedLines excludes bookmarks from other URIs", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     await mgr.toggle(URI_B, 10);
     const lines = mgr.getBookmarkedLines(vscode.Uri.parse(URI_A));
     assert.strictEqual(lines.size, 0);
-    mgr.dispose();
-  });
-});
-
-suite("BookmarkManager — navigateNext / navigatePrevious (no active editor)", () => {
-  test("navigateNext does not throw when no active editor", () => {
-    const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
-    assert.doesNotThrow(() => mgr.navigateNext());
-    mgr.dispose();
-  });
-
-  test("navigatePrevious does not throw when no active editor", () => {
-    const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
-    assert.doesNotThrow(() => mgr.navigatePrevious());
     mgr.dispose();
   });
 });
@@ -188,7 +190,7 @@ suite("BookmarkManager — persisted state load", () => {
     ];
     void ctx.workspaceState.update("inline-markers.bookmarks", seeded);
 
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     assert.deepStrictEqual(mgr.getBookmarks(), seeded);
     // the per-uri index is rebuilt from the loaded state
     assert.ok(mgr.getBookmarkedLines(vscode.Uri.parse(URI_A)).has(2));
@@ -198,15 +200,15 @@ suite("BookmarkManager — persisted state load", () => {
 
   test("defaults to an empty list when nothing is persisted", () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     assert.deepStrictEqual(mgr.getBookmarks(), []);
     mgr.dispose();
   });
 });
 
 suite("BookmarkManager — navigation with active editor", () => {
-  // Opens a fresh in-memory document as the active editor; navigate* reads
-  // window.activeTextEditor and jumps via window.showTextDocument(uri, {selection}).
+  // Opens a fresh in-memory document as the active editor; navigate* reads the cursor of the
+  // editor it is given and jumps via window.showTextDocument(uri, {selection}).
   async function openActive(lineCount: number) {
     const content = Array.from({ length: lineCount }, (_, i) => `line ${i}`).join("\n");
     const doc = await vscode.workspace.openTextDocument({ content, language: "typescript" });
@@ -231,7 +233,7 @@ suite("BookmarkManager — navigation with active editor", () => {
 
   test("navigateNext jumps to the first bookmark below the cursor", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     const { doc, editor } = await openActive(10);
     const uri = doc.uri.toString();
     await mgr.toggle(uri, 2);
@@ -239,53 +241,53 @@ suite("BookmarkManager — navigation with active editor", () => {
     await mgr.toggle(uri, 8);
 
     setCursor(editor, 0);
-    mgr.navigateNext();
+    mgr.navigateNext(editor);
     assert.strictEqual(await activeLine(2), 2);
 
     setCursor(editor, 2);
-    mgr.navigateNext();
+    mgr.navigateNext(editor);
     assert.strictEqual(await activeLine(5), 5);
     mgr.dispose();
   });
 
   test("navigateNext wraps to the first bookmark when past the last", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     const { doc, editor } = await openActive(10);
     const uri = doc.uri.toString();
     await mgr.toggle(uri, 2);
     await mgr.toggle(uri, 8);
 
     setCursor(editor, 8);
-    mgr.navigateNext();
+    mgr.navigateNext(editor);
     assert.strictEqual(await activeLine(2), 2);
     mgr.dispose();
   });
 
   test("navigatePrevious jumps to the first bookmark above the cursor", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     const { doc, editor } = await openActive(10);
     const uri = doc.uri.toString();
     await mgr.toggle(uri, 2);
     await mgr.toggle(uri, 8);
 
     setCursor(editor, 9);
-    mgr.navigatePrevious();
+    mgr.navigatePrevious(editor);
     assert.strictEqual(await activeLine(8), 8);
     mgr.dispose();
   });
 
   test("navigatePrevious wraps to the last bookmark when above the first", async () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     const { doc, editor } = await openActive(10);
     const uri = doc.uri.toString();
     await mgr.toggle(uri, 2);
     await mgr.toggle(uri, 8);
 
     setCursor(editor, 0);
-    mgr.navigatePrevious();
+    mgr.navigatePrevious(editor);
     assert.strictEqual(await activeLine(8), 8);
     mgr.dispose();
   });
@@ -294,7 +296,7 @@ suite("BookmarkManager — navigation with active editor", () => {
 suite("BookmarkManager — API surface", () => {
   test("createBookmarkManager returns expected API surface", () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     assert.strictEqual(typeof mgr.toggle, "function");
     assert.strictEqual(typeof mgr.clearAll, "function");
     assert.strictEqual(typeof mgr.clearFile, "function");
@@ -307,18 +309,31 @@ suite("BookmarkManager — API surface", () => {
     assert.strictEqual(typeof mgr.updateDecorations, "function");
     assert.strictEqual(typeof mgr.dispose, "function");
     assert.strictEqual(typeof mgr.getBookmarks, "function");
+    assert.strictEqual(typeof mgr.onDidChange, "function");
+    mgr.dispose();
+  });
+
+  test("onDidChange fires the uri on a mutation and undefined on clearAll", async () => {
+    const ctx = makeContext();
+    const mgr = makeManager(ctx);
+    const calls: (string | undefined)[] = [];
+    mgr.onDidChange((uri) => calls.push(uri));
+    await mgr.toggle(URI_A, 1);
+    await mgr.clearFile(URI_B);
+    await mgr.clearAll();
+    assert.deepStrictEqual(calls, [URI_A, URI_B, undefined]);
     mgr.dispose();
   });
 
   test("dispose does not throw", () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     assert.doesNotThrow(() => mgr.dispose());
   });
 
   test("dispose can be called twice without error", () => {
     const ctx = makeContext();
-    const mgr = createBookmarkManager(ctx, () => {});
+    const mgr = makeManager(ctx);
     assert.doesNotThrow(() => {
       mgr.dispose();
       mgr.dispose();
@@ -346,10 +361,11 @@ function insertChange(line: number, text: string): ContentChange {
 }
 
 suite("BookmarkManager — shiftBookmarks tree notification", () => {
-  test("notifies onChanged for the uri when an insertion shifts a bookmark", async () => {
+  test("fires onDidChange for the uri when an insertion shifts a bookmark", async () => {
     const ctx = makeContext();
     const calls: (string | undefined)[] = [];
-    const mgr = createBookmarkManager(ctx, (uri) => calls.push(uri));
+    const mgr = makeManager(ctx);
+    mgr.onDidChange((uri) => calls.push(uri));
     await mgr.toggle(URI_A, 5);
     calls.length = 0; // ignore the immediate toggle notification
 
@@ -365,7 +381,8 @@ suite("BookmarkManager — shiftBookmarks tree notification", () => {
   test("does not notify or rewrite line on a single-line edit (no line change)", async () => {
     const ctx = makeContext();
     const calls: (string | undefined)[] = [];
-    const mgr = createBookmarkManager(ctx, (uri) => calls.push(uri));
+    const mgr = makeManager(ctx);
+    mgr.onDidChange((uri) => calls.push(uri));
     await mgr.toggle(URI_A, 4);
     calls.length = 0;
 
@@ -386,7 +403,8 @@ suite("BookmarkManager — shiftBookmarks tree notification", () => {
   test("does not notify when the file has no bookmarks", async () => {
     const ctx = makeContext();
     const calls: (string | undefined)[] = [];
-    const mgr = createBookmarkManager(ctx, (uri) => calls.push(uri));
+    const mgr = makeManager(ctx);
+    mgr.onDidChange((uri) => calls.push(uri));
     await mgr.toggle(URI_B, 1);
     calls.length = 0;
 
@@ -400,7 +418,8 @@ suite("BookmarkManager — shiftBookmarks tree notification", () => {
   test("debounces consecutive edits into a single notification per uri", async () => {
     const ctx = makeContext();
     const calls: (string | undefined)[] = [];
-    const mgr = createBookmarkManager(ctx, (uri) => calls.push(uri));
+    const mgr = makeManager(ctx);
+    mgr.onDidChange((uri) => calls.push(uri));
     await mgr.toggle(URI_A, 5);
     calls.length = 0;
 

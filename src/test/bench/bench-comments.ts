@@ -11,7 +11,7 @@ export async function runCommentsBench() {
   const results: BenchResult[] = [];
 
   for (const lineCount of [100, 1000, 10000]) {
-    // showForDocument はアクティブエディタにしか描画しないので、計測前にアクティブにしておく
+    // 実際の描画先と同じく、表示中（アクティブ）のエディタに描画させる
     const editor = await openRealisticEditor(lineCount);
     const { document: doc } = editor;
 
@@ -24,8 +24,8 @@ export async function runCommentsBench() {
     assert.ok(matches > 0, "realistic source should contain tag comments");
 
     results.push(
-      await measure(`comments showForDocument (${lineCount} lines, ${matches} tags)`, () => {
-        better.showForDocument(doc.uri);
+      await measure(`comments showForEditor (${lineCount} lines, ${matches} tags)`, () => {
+        better.showForEditor(editor);
       }),
     );
   }

@@ -6,14 +6,28 @@ import { createBetterComments, ScanMatch } from "../comments";
 
 // default tag order: TODO=0, FIXME=1, !=2, ?=3, *=4
 suite("BetterComments — API surface", () => {
-  test("createBetterComments returns the expected API (6 functions)", () => {
+  test("createBetterComments returns the expected API (7 functions)", () => {
     const bc = createBetterComments();
     assert.strictEqual(typeof bc.analyzeDocument, "function");
-    assert.strictEqual(typeof bc.showForDocument, "function");
+    assert.strictEqual(typeof bc.showForEditor, "function");
     assert.strictEqual(typeof bc.removeForDocument, "function");
     assert.strictEqual(typeof bc.updateSettingsAndRecreate, "function");
     assert.strictEqual(typeof bc.getTagMatches, "function");
+    assert.strictEqual(typeof bc.getScanConfig, "function");
     assert.strictEqual(typeof bc.dispose, "function");
+    bc.dispose();
+  });
+
+  test("getScanConfig exposes the compiled default tags", () => {
+    const bc = createBetterComments();
+    const cfg = bc.getScanConfig();
+    assert.deepStrictEqual(
+      cfg.matcher.tags.map((t) => t.tag),
+      ["TODO", "FIXME", "!", "?", "*"],
+    );
+    assert.strictEqual(cfg.multiline, true);
+    assert.deepStrictEqual(cfg.excludeGlobs, ["**/*.md", "**/*.mdx"]);
+    assert.strictEqual(cfg.excludeRes.length, cfg.excludeGlobs.length);
     bc.dispose();
   });
 });
@@ -36,11 +50,16 @@ suite("BetterComments — lifecycle", () => {
     bc.dispose();
   });
 
-  test("removeForDocument / showForDocument do not throw for unknown URIs", () => {
+  test("removeForDocument / showForEditor do not throw for unanalyzed documents", async () => {
     const bc = createBetterComments();
-    const uri = vscode.Uri.file("/test/unknown.ts");
-    assert.doesNotThrow(() => bc.removeForDocument(uri));
-    assert.doesNotThrow(() => bc.showForDocument(uri));
+    assert.doesNotThrow(() => bc.removeForDocument(vscode.Uri.file("/test/unknown.ts")));
+    // created after bc, so the initial scan of the open documents never saw it
+    const doc = await vscode.workspace.openTextDocument({
+      content: "// TODO: never analyzed",
+      language: "typescript",
+    });
+    const editor = await vscode.window.showTextDocument(doc);
+    assert.doesNotThrow(() => bc.showForEditor(editor));
     bc.dispose();
   });
 });

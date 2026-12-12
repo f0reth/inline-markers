@@ -1,7 +1,9 @@
 import * as assert from "node:assert";
 
+import * as vscode from "vscode";
+
 import { isWordTag } from "../comment-scanner";
-import { DEFAULT_EXCLUDE, DEFAULT_TAGS } from "../configurations";
+import { DEFAULT_DIAGNOSTIC_LINE_SETTINGS, DEFAULT_EXCLUDE, DEFAULT_TAGS } from "../configurations";
 
 suite("Configurations — DEFAULT_TAGS", () => {
   test("default tags and colors match the documented set, in priority order", () => {
@@ -54,5 +56,25 @@ suite("Configurations — DEFAULT_TAGS", () => {
 suite("Configurations — DEFAULT_EXCLUDE", () => {
   test("excludes markdown by default", () => {
     assert.deepStrictEqual(DEFAULT_EXCLUDE, ["**/*.md", "**/*.mdx"]);
+  });
+});
+
+suite("Configurations — DEFAULT_DIAGNOSTIC_LINE_SETTINGS", () => {
+  test("matches the package.json defaults of inline-markers.diagnosticLine.*", () => {
+    const ext = vscode.extensions.getExtension("f0reth.inline-markers");
+    assert.ok(ext);
+    const properties: unknown = Reflect.get(
+      Reflect.get(Reflect.get(ext.packageJSON, "contributes"), "configuration"),
+      "properties",
+    );
+    assert.ok(properties !== null && typeof properties === "object");
+    const defaultOf = (key: string): unknown =>
+      Reflect.get(Reflect.get(properties, `inline-markers.diagnosticLine.${key}`), "default");
+
+    const { showLine, ...rest } = DEFAULT_DIAGNOSTIC_LINE_SETTINGS;
+    assert.strictEqual(showLine, defaultOf("enabled"), "showLine mirrors diagnosticLine.enabled");
+    for (const [key, value] of Object.entries(rest)) {
+      assert.strictEqual(value, defaultOf(key), `diagnosticLine.${key}`);
+    }
   });
 });

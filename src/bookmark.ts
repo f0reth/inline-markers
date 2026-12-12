@@ -1,5 +1,6 @@
 import {
   DecorationOptions,
+  EventEmitter,
   ExtensionContext,
   Position,
   Range,
@@ -11,6 +12,7 @@ import {
   window,
 } from "vscode";
 
+import { createDebouncer } from "./debounce";
 import { Bookmark } from "./types";
 
 const STORAGE_KEY = "inline-markers.bookmarks";
@@ -61,7 +63,14 @@ function jump(bookmark: Bookmark): void {
 
 type BookmarkContext = Pick<ExtensionContext, "asAbsolutePath" | "workspaceState">;
 
-export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?: string) => void) {
+export interface BookmarkDeps {
+  // the editor whose gutter is redrawn after a mutation
+  getActiveEditor: () => TextEditor | undefined;
+}
+
+export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDeps) {
+  // fires the uri whose bookmarks changed, or undefined when every file may be affected
+  const _onDidChange = new EventEmitter<string | undefined>();
   const gutterDeco: TextEditorDecorationType = window.createTextEditorDecorationType({
     gutterIconPath: context.asAbsolutePath("images/bookmark.svg"),
     gutterIconSize: "80%",
@@ -85,18 +94,16 @@ export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?
 
   // shift-driven tree notifications are debounced so that a burst of edits
   // (e.g. holding Enter) collapses into a single refresh per uri
-  let shiftNotifyTimer: ReturnType<typeof setTimeout> | undefined;
   const pendingShiftUris = new Set<string>();
+  const shiftNotifier = createDebouncer(() => {
+    const uris = [...pendingShiftUris];
+    pendingShiftUris.clear();
+    for (const u of uris) _onDidChange.fire(u);
+  }, 300);
 
   function scheduleShiftNotify(uriStr: string): void {
     pendingShiftUris.add(uriStr);
-    if (shiftNotifyTimer) clearTimeout(shiftNotifyTimer);
-    shiftNotifyTimer = setTimeout(() => {
-      shiftNotifyTimer = undefined;
-      const uris = [...pendingShiftUris];
-      pendingShiftUris.clear();
-      for (const u of uris) onChanged(u);
-    }, 300);
+    shiftNotifier.schedule();
   }
 
   function persist(): Promise<void> {
@@ -122,15 +129,18 @@ export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?
   async function commit(uri?: string): Promise<void> {
     rebuildIndex();
     await persist();
-    updateDecorations(window.activeTextEditor);
-    onChanged(uri);
+    updateDecorations(deps.getActiveEditor());
+    _onDidChange.fire(uri);
+  }
+
+  function removeWhere(uriStr: string, line: number): void {
+    bookmarks = bookmarks.filter((b) => !(b.uri === uriStr && b.line === line));
   }
 
   async function toggle(uriStr: string, line: number): Promise<void> {
     const existing = index.get(uriStr)?.some((b) => b.line === line) ?? false;
-    bookmarks = existing
-      ? bookmarks.filter((b) => !(b.uri === uriStr && b.line === line))
-      : [...bookmarks, { uri: uriStr, line }];
+    if (existing) removeWhere(uriStr, line);
+    else bookmarks = [...bookmarks, { uri: uriStr, line }];
     await commit(uriStr);
   }
 
@@ -145,36 +155,22 @@ export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?
   }
 
   async function deleteBookmark(bookmark: Bookmark): Promise<void> {
-    bookmarks = bookmarks.filter((b) => !(b.uri === bookmark.uri && b.line === bookmark.line));
+    removeWhere(bookmark.uri, bookmark.line);
     await commit(bookmark.uri);
   }
 
-  function navigateNext(): void {
-    const editor = window.activeTextEditor;
-    if (!editor) return;
+  // dir 1: the nearest bookmark below the cursor, wrapping to the first; dir -1: the nearest
+  // above it, wrapping to the last
+  function navigate(editor: TextEditor, dir: 1 | -1): void {
     const fileBookmarks = (index.get(editor.document.uri.toString()) ?? []).toSorted(
-      (a, b) => a.line - b.line,
+      (a, b) => (a.line - b.line) * dir,
     );
     if (fileBookmarks.length === 0) {
       void window.showInformationMessage("No bookmarks in this file.");
       return;
     }
     const currentLine = editor.selection.active.line;
-    jump(fileBookmarks.find((b) => b.line > currentLine) ?? fileBookmarks[0]);
-  }
-
-  function navigatePrevious(): void {
-    const editor = window.activeTextEditor;
-    if (!editor) return;
-    const fileBookmarks = (index.get(editor.document.uri.toString()) ?? []).toSorted(
-      (a, b) => b.line - a.line,
-    );
-    if (fileBookmarks.length === 0) {
-      void window.showInformationMessage("No bookmarks in this file.");
-      return;
-    }
-    const currentLine = editor.selection.active.line;
-    jump(fileBookmarks.find((b) => b.line < currentLine) ?? fileBookmarks[0]);
+    jump(fileBookmarks.find((b) => (b.line - currentLine) * dir > 0) ?? fileBookmarks[0]);
   }
 
   function getBookmarkedLines(uri: Uri): Set<number> {
@@ -191,25 +187,29 @@ export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?
     bookmarks = bookmarks.filter((b) => b.uri !== uriStr).concat(shifted);
     rebuildIndex();
     await persist();
-    updateDecorations(window.activeTextEditor);
+    updateDecorations(deps.getActiveEditor());
     scheduleShiftNotify(uriStr);
   }
 
   function dispose(): void {
-    if (shiftNotifyTimer) clearTimeout(shiftNotifyTimer);
+    shiftNotifier.cancel();
     gutterDeco.dispose();
+    _onDidChange.dispose();
   }
 
   return {
+    onDidChange: _onDidChange.event,
     getBookmarks: () => bookmarks,
+    // the index entry itself, not a copy: readonly keeps callers from mutating it
+    getBookmarksForUri: (uri: string): readonly Bookmark[] => index.get(uri) ?? [],
     updateDecorations,
     toggle,
     clearAll,
     clearFile,
     deleteBookmark,
     jump,
-    navigateNext,
-    navigatePrevious,
+    navigateNext: (editor: TextEditor) => navigate(editor, 1),
+    navigatePrevious: (editor: TextEditor) => navigate(editor, -1),
     getBookmarkedLines,
     shiftBookmarks,
     dispose,

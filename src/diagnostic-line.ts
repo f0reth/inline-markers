@@ -3,27 +3,39 @@ import {
   DecorationRangeBehavior,
   DiagnosticSeverity,
   Range,
+  TextEditor,
   TextEditorDecorationType,
   Uri,
+  WorkspaceConfiguration,
   window,
 } from "vscode";
 
+import { DEFAULT_DIAGNOSTIC_LINE_SETTINGS } from "./configurations";
+import { DiagnosticCollapseMode, IDiagnosticLineSettings } from "./types";
+
+// the line-end Range is built when rendering, against the document as it is at that moment
 export interface ILineOptions {
   severity: DiagnosticSeverity;
   message: string;
-  range: Range;
+  line: number;
 }
 
-export type DiagnosticCollapseMode = "concat" | "highest";
+export type { DiagnosticCollapseMode, IDiagnosticLineSettings } from "./types";
 
-export interface IDiagnosticLineSettings {
-  showLine: boolean;
-  errorLabelBg: string;
-  warnLabelBg: string;
-  errFontColor: string;
-  warnFontColor: string;
-  maxLineLength: number;
-  collapseMode: DiagnosticCollapseMode;
+// config is the `inline-markers` section
+export function readDiagnosticLineSettings(
+  config: WorkspaceConfiguration,
+): IDiagnosticLineSettings {
+  const d = DEFAULT_DIAGNOSTIC_LINE_SETTINGS;
+  return {
+    showLine: config.get("diagnosticLine.enabled", d.showLine),
+    errorLabelBg: config.get("diagnosticLine.errorLabelBg", d.errorLabelBg),
+    warnLabelBg: config.get("diagnosticLine.warnLabelBg", d.warnLabelBg),
+    errFontColor: config.get("diagnosticLine.errFontColor", d.errFontColor),
+    warnFontColor: config.get("diagnosticLine.warnFontColor", d.warnFontColor),
+    maxLineLength: config.get("diagnosticLine.maxLineLength", d.maxLineLength),
+    collapseMode: config.get("diagnosticLine.collapseMode", d.collapseMode),
+  };
 }
 
 // Collapse diagnostics to at most one entry per line. Only Error / Warning are
@@ -38,10 +50,9 @@ export function collapseByLine(
     if (o.severity !== DiagnosticSeverity.Error && o.severity !== DiagnosticSeverity.Warning) {
       continue;
     }
-    const { line } = o.range.start;
-    const group = byLine.get(line);
+    const group = byLine.get(o.line);
     if (group) group.push(o);
-    else byLine.set(line, [o]);
+    else byLine.set(o.line, [o]);
   }
 
   const result = new Map<number, { severity: DiagnosticSeverity; message: string }>();
@@ -77,17 +88,8 @@ function createDeco(bgColor: string, color: string) {
 export function createDiagnosticLine() {
   const lineDecorators = new Map<DiagnosticSeverity, TextEditorDecorationType>();
   const lineOpts = new Map<string, ILineOptions[]>();
-  let settings: IDiagnosticLineSettings = {
-    showLine: false,
-    errorLabelBg: "#d32f2f88",
-    warnLabelBg: "#ff980088",
-    errFontColor: "#efefef",
-    warnFontColor: "#000000",
-    maxLineLength: 0,
-    collapseMode: "concat",
-  };
-
-  const categorizedOpts = new Map<DiagnosticSeverity, DecorationOptions[]>();
+  // nothing is drawn until updateSettings() turns showLine on
+  let settings: IDiagnosticLineSettings = { ...DEFAULT_DIAGNOSTIC_LINE_SETTINGS, showLine: false };
 
   function updateSettings(newSettings: IDiagnosticLineSettings) {
     settings = newSettings;
@@ -102,29 +104,28 @@ export function createDiagnosticLine() {
 
     lineDecorators.set(DiagnosticSeverity.Error, errorDeco);
     lineDecorators.set(DiagnosticSeverity.Warning, warnDeco);
-
-    categorizedOpts.clear();
-    for (const k of lineDecorators.keys()) categorizedOpts.set(k, []);
   }
 
   function updateForTextDocument(uri: Uri, opts: ILineOptions[]) {
     lineOpts.set(uri.toString(), opts);
   }
 
-  function showLineDecoratorForDocument(uri: Uri) {
+  // renders the stored diagnostics of editor's document into editor; whether it is the active
+  // editor is the caller's concern
+  function showForEditor(editor: TextEditor) {
     if (!settings.showLine) return;
-    const active = window.activeTextEditor;
-    const opts = lineOpts.get(uri.toString());
-    if (!active || !opts || active.document.uri.toString() !== uri.toString()) return;
+    const opts = lineOpts.get(editor.document.uri.toString());
+    if (!opts) return;
 
-    for (const k of categorizedOpts.keys()) categorizedOpts.set(k, []);
+    const categorizedOpts = new Map<DiagnosticSeverity, DecorationOptions[]>();
+    for (const k of lineDecorators.keys()) categorizedOpts.set(k, []);
 
     const collapsed = collapseByLine(opts, settings.collapseMode);
     for (const [line, { severity, message: rawMessage }] of collapsed) {
       if (!categorizedOpts.has(severity)) continue;
-      if (line < 0 || line >= active.document.lineCount) continue;
+      if (line < 0 || line >= editor.document.lineCount) continue;
 
-      const lineEnd = active.document.lineAt(line).range.end;
+      const lineEnd = editor.document.lineAt(line).range.end;
       const currentRange = new Range(lineEnd, lineEnd);
 
       const message = truncateMessage(rawMessage, settings.maxLineLength);
@@ -137,7 +138,7 @@ export function createDiagnosticLine() {
     }
 
     for (const [severity, deco] of lineDecorators.entries()) {
-      active.setDecorations(deco, categorizedOpts.get(severity)!);
+      editor.setDecorations(deco, categorizedOpts.get(severity)!);
     }
   }
 
@@ -154,7 +155,7 @@ export function createDiagnosticLine() {
   return {
     updateSettings,
     updateForTextDocument,
-    showLineDecoratorForDocument,
+    showForEditor,
     removeForTextDocument,
     dispose,
   };

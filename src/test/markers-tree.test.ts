@@ -4,6 +4,7 @@ import * as path from "node:path";
 
 import * as vscode from "vscode";
 
+import { readCommentScanConfig } from "../comment-config";
 import {
   CommentEntry,
   MarkerFileTreeItem,
@@ -17,6 +18,15 @@ import {
 import { Bookmark } from "../types";
 
 type Provider = ReturnType<typeof createMarkersTreeProvider>;
+
+// bms is read on every call, so a test may push to it after creating the provider
+function makeProvider(bms: Bookmark[] = []): Provider {
+  return createMarkersTreeProvider({
+    getBookmarks: () => bms,
+    getBookmarksForUri: (uri) => bms.filter((b) => b.uri === uri),
+    getScanConfig: readCommentScanConfig,
+  });
+}
 
 function waitForRefresh(provider: Provider): Promise<void> {
   return new Promise((resolve) => {
@@ -101,7 +111,7 @@ suite("markers-tree — tree item factories", () => {
 
 suite("markers-tree — getChildren()", () => {
   test("no element → Bookmarks and Comments sections", () => {
-    const provider = createMarkersTreeProvider(() => []);
+    const provider = makeProvider();
     const children = provider.getChildren();
     assert.strictEqual(children.length, 2);
     assert.ok(children[0].kind === "section" && children[0].sectionId === "bookmarks");
@@ -109,7 +119,7 @@ suite("markers-tree — getChildren()", () => {
   });
 
   test("bookmarks section with no bookmarks → placeholder", () => {
-    const provider = createMarkersTreeProvider(() => []);
+    const provider = makeProvider();
     const children = provider.getChildren(createSectionTreeItem("Bookmarks", "bookmarks"));
     assert.strictEqual(children.length, 1);
     assert.ok(children[0].kind === "placeholder");
@@ -117,7 +127,7 @@ suite("markers-tree — getChildren()", () => {
   });
 
   test("comments section with no comments → 'No comments found' placeholder", () => {
-    const provider = createMarkersTreeProvider(() => []);
+    const provider = makeProvider();
     const children = provider.getChildren(createSectionTreeItem("Comments", "comments"));
     assert.strictEqual(children.length, 1);
     assert.ok(children[0].kind === "placeholder");
@@ -130,11 +140,11 @@ suite("markers-tree — getChildren()", () => {
       { uri: "file:///a.ts", line: 2 },
       { uri: "file:///b.ts", line: 5 },
     ];
-    const provider = createMarkersTreeProvider(() => bms);
+    const provider = makeProvider(bms);
     const children = provider.getChildren(createSectionTreeItem("Bookmarks", "bookmarks"));
     assert.strictEqual(children.length, 2);
     assert.ok(children[0].kind === "markerFile" && children[1].kind === "markerFile");
-    assert.ok(children[0].bookmarkUri < children[1].bookmarkUri);
+    assert.ok(children[0].fileUri < children[1].fileUri);
   });
 
   test("bookmark file → items sorted by line ascending", () => {
@@ -144,7 +154,7 @@ suite("markers-tree — getChildren()", () => {
       { uri, line: 2 },
       { uri, line: 7 },
     ];
-    const provider = createMarkersTreeProvider(() => bms);
+    const provider = makeProvider(bms);
     const children = provider.getChildren(createMarkerFileTreeItem(uri, "test.ts", "bookmarks"));
     assert.strictEqual(children.length, 3);
     assert.ok(children[0].kind === "bookmarkItem");
@@ -154,7 +164,7 @@ suite("markers-tree — getChildren()", () => {
   });
 
   test("other element types → empty array", () => {
-    const provider = createMarkersTreeProvider(() => []);
+    const provider = makeProvider();
     const bm: Bookmark = { uri: "file:///test.ts", line: 0 };
     assert.deepStrictEqual(provider.getChildren(createPlaceholderTreeItem("x")), []);
     assert.deepStrictEqual(provider.getChildren(createBookmarkItemTreeItem(bm, "L1: x")), []);
@@ -163,7 +173,7 @@ suite("markers-tree — getChildren()", () => {
 
 suite("markers-tree — comment scanning", () => {
   test("refreshComments populates word-tag comment items sorted by line", async () => {
-    const provider = createMarkersTreeProvider(() => []);
+    const provider = makeProvider();
 
     const initial = waitForRefresh(provider);
     provider.setVisible(true);
@@ -183,7 +193,7 @@ suite("markers-tree — comment scanning", () => {
     const [, commentsSection] = provider.getChildren();
     const fileItems = provider.getChildren(commentsSection);
     const fileItem = fileItems.find(
-      (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.bookmarkUri === uri,
+      (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.fileUri === uri,
     );
     assert.ok(fileItem, "should have a file item for the test document");
 
@@ -197,7 +207,7 @@ suite("markers-tree — comment scanning", () => {
 suite("markers-tree — label format", () => {
   test("bookmark item label is '(unavailable)' when lineCache is empty", () => {
     const uri = "file:///test.ts";
-    const provider = createMarkersTreeProvider(() => [{ uri, line: 4 }]);
+    const provider = makeProvider([{ uri, line: 4 }]);
     const children = provider.getChildren(createMarkerFileTreeItem(uri, "test.ts", "bookmarks"));
     assert.strictEqual(children.length, 1);
     assert.ok(children[0].kind === "bookmarkItem");
@@ -212,7 +222,7 @@ suite("markers-tree — real bookmark line label", () => {
       language: "typescript",
     });
     const uri = doc.uri.toString();
-    const provider = createMarkersTreeProvider(() => [{ uri, line: 1 }]);
+    const provider = makeProvider([{ uri, line: 1 }]);
 
     const initial = waitForRefresh(provider);
     provider.setVisible(true);
@@ -225,7 +235,7 @@ suite("markers-tree — real bookmark line label", () => {
     const [bookmarksSection] = provider.getChildren();
     const fileItems = provider.getChildren(bookmarksSection);
     const fileItem = fileItems.find(
-      (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.bookmarkUri === uri,
+      (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.fileUri === uri,
     );
     assert.ok(fileItem, "should have a bookmark file item for the test document");
 
@@ -237,7 +247,7 @@ suite("markers-tree — real bookmark line label", () => {
 
 suite("markers-tree — removeComment", () => {
   test("removeComment drops the file from the comments section", async () => {
-    const provider = createMarkersTreeProvider(() => []);
+    const provider = makeProvider();
 
     const initial = waitForRefresh(provider);
     provider.setVisible(true);
@@ -258,7 +268,7 @@ suite("markers-tree — removeComment", () => {
       return provider
         .getChildren(commentsSection)
         .filter((fi): fi is MarkerFileTreeItem => fi.kind === "markerFile")
-        .map((fi) => fi.bookmarkUri);
+        .map((fi) => fi.fileUri);
     };
     assert.ok(commentFileUris().includes(uri), "file should be listed before removal");
 
@@ -271,7 +281,7 @@ suite("markers-tree — removeComment", () => {
 
 suite("markers-tree — binary file skipping", () => {
   test("refreshComments with binary bytes does not add entry to comments section", async () => {
-    const provider = createMarkersTreeProvider(() => []);
+    const provider = makeProvider();
 
     const initial = waitForRefresh(provider);
     provider.setVisible(true);
@@ -293,7 +303,7 @@ suite("markers-tree — binary file skipping", () => {
       const [, commentsSection] = provider.getChildren();
       const fileItems = provider.getChildren(commentsSection);
       const found = fileItems.some(
-        (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.bookmarkUri === uri,
+        (fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.fileUri === uri,
       );
       assert.ok(!found, "binary file should not appear in the comments section");
     } finally {
@@ -304,7 +314,7 @@ suite("markers-tree — binary file skipping", () => {
 
 suite("markers-tree — lazy loading", () => {
   test("refresh* when not visible does not fire onDidChangeTreeData", () => {
-    const provider = createMarkersTreeProvider(() => []);
+    const provider = makeProvider();
     let fired = false;
     provider.onDidChangeTreeData(() => {
       fired = true;
@@ -312,13 +322,70 @@ suite("markers-tree — lazy loading", () => {
     provider.refreshBookmarks();
     provider.refreshComments("file:///test.ts");
     provider.removeComment("file:///test.ts");
+    void provider.refreshAll();
     assert.strictEqual(fired, false);
+  });
+
+  // The test host opens no workspace folder, so findFiles finds nothing; whether a full rescan
+  // ran is observed through the bookmark line text, which only a scan loads.
+  function bookmarkLabels(provider: Provider, uri: string) {
+    const [bookmarksSection] = provider.getChildren();
+    const fileItem = provider
+      .getChildren(bookmarksSection)
+      .find((fi): fi is MarkerFileTreeItem => fi.kind === "markerFile" && fi.fileUri === uri);
+    assert.ok(fileItem, "should have a bookmark file item for the test document");
+    return provider.getChildren(fileItem).map((i) => i.label);
+  }
+
+  async function openBookmarkTarget() {
+    const doc = await vscode.workspace.openTextDocument({
+      content: "first\n  added while hidden  \nthird",
+      language: "typescript",
+    });
+    return doc.uri.toString();
+  }
+
+  test("refreshAll while hidden rescans on the next show", async () => {
+    const bms: Bookmark[] = [];
+    const provider = makeProvider(bms);
+
+    const initial = waitForRefresh(provider);
+    provider.setVisible(true);
+    await initial;
+    provider.setVisible(false);
+
+    const uri = await openBookmarkTarget();
+    bms.push({ uri, line: 1 });
+    void provider.refreshAll();
+
+    const shown = waitForRefresh(provider);
+    provider.setVisible(true);
+    await shown;
+    assert.deepStrictEqual(bookmarkLabels(provider, uri), ["L2: added while hidden"]);
+  });
+
+  test("refreshAll while hidden during a scan rescans on the next show", async () => {
+    const bms: Bookmark[] = [];
+    const provider = makeProvider(bms);
+
+    provider.setVisible(true); // starts the first scan, which is still running below
+    provider.setVisible(false);
+    void provider.refreshAll();
+    await waitForRefresh(provider); // the first scan finishes
+
+    const uri = await openBookmarkTarget();
+    bms.push({ uri, line: 1 });
+
+    const shown = waitForRefresh(provider);
+    provider.setVisible(true);
+    await shown;
+    assert.deepStrictEqual(bookmarkLabels(provider, uri), ["L2: added while hidden"]);
   });
 });
 
 suite("markers-tree — API surface", () => {
   test("createMarkersTreeProvider returns the expected API", () => {
-    const provider = createMarkersTreeProvider(() => []);
+    const provider = makeProvider();
     assert.strictEqual(typeof provider.getChildren, "function");
     assert.strictEqual(typeof provider.getTreeItem, "function");
     assert.strictEqual(typeof provider.setVisible, "function");

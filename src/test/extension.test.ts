@@ -40,14 +40,21 @@ suite("extension — activation", () => {
     }
   });
 
-  test("invoking a command with no active editor does not throw", async () => {
+  test("navigate commands with no active editor do not throw", async () => {
     const ext = vscode.extensions.getExtension(EXTENSION_ID);
     assert.ok(ext);
     await ext.activate();
-    // navigateNext early-returns when there is no active editor; this verifies the
-    // command is wired through to the manager without surfacing an error.
-    await assert.doesNotReject(() =>
-      Promise.resolve(vscode.commands.executeCommand("inline-markers.bookmark.navigateNext")),
-    );
+    // other suites leave editors open; the no-editor guard lives in the command handlers
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    assert.strictEqual(vscode.window.activeTextEditor, undefined);
+    for (const command of [
+      "inline-markers.bookmark.navigateNext",
+      "inline-markers.bookmark.navigatePrevious",
+    ]) {
+      await assert.doesNotReject(
+        () => Promise.resolve(vscode.commands.executeCommand(command)),
+        `${command} should not throw without an editor`,
+      );
+    }
   });
 });

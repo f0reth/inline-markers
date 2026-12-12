@@ -11,7 +11,7 @@ function makeDiagnosticOpts(count: number, perLine: number): ILineOptions[] {
     return {
       severity: i % 2 === 0 ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
       message: `Diagnostic message #${i}`,
-      range: new vscode.Range(line, 0, line, 0),
+      line,
     };
   });
 }
@@ -24,8 +24,8 @@ export async function runDiagnosticLineBench() {
     content: "\n".repeat(10001),
     language: "plaintext",
   });
-  // showLineDecoratorForDocument はアクティブエディタの文書でなければ何もしない
-  await vscode.window.showTextDocument(doc);
+  // 実際の描画先と同じく、表示中（アクティブ）のエディタに描画させる
+  const editor = await vscode.window.showTextDocument(doc);
   const { uri } = doc;
 
   const results: BenchResult[] = [];
@@ -34,7 +34,7 @@ export async function runDiagnosticLineBench() {
     results.push(
       await measure(`diagnostic-line updateForDoc+showLine (${label})`, () => {
         diagLine.updateForTextDocument(uri, opts);
-        diagLine.showLineDecoratorForDocument(uri);
+        diagLine.showForEditor(editor);
       }),
     );
   };

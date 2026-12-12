@@ -1,14 +1,7 @@
-import {
-  DecorationOptions,
-  DiagnosticSeverity,
-  Range,
-  TextEditor,
-  TextEditorDecorationType,
-  Uri,
-  languages,
-} from "vscode";
+import { DecorationOptions, Range, TextEditor, Uri, languages } from "vscode";
 
 import { createBetterComments } from "./comments";
+import { createDebouncer } from "./debounce";
 import { ILineOptions, createDiagnosticLine } from "./diagnostic-line";
 import { SplitDiagnosticInput, splitDiagnostics } from "./diagnostic-split";
 import { createGutterDecorators } from "./gutter";
@@ -34,17 +27,10 @@ interface DiagnosticItem extends SplitDiagnosticInput {
 
 // extension.ts の診断更新パイプライン（ガター + インライン行 + コメント）をまとめたファクトリ。
 // 振り分けの中核は純粋関数 splitDiagnostics に委譲し、ここは VS Code API への配線に徹する。
-// 状態（gutterPairs / timeout / diagTimeout）はクロージャに閉じ込め、
+// 状態（2 つのデバウンサ）はクロージャに閉じ込め、
 // 外部依存（gutters / diagLine / better / ブックマーク / enabled フラグ / アクティブエディタ）は注入する。
 export function createDiagnosticPipeline(deps: PipelineDeps) {
   const { gutters, diagLine, better, getBookmarkedLines } = deps;
-
-  const gutterPairs: [TextEditorDecorationType, DiagnosticSeverity][] = [
-    [gutters.errorGutter, DiagnosticSeverity.Error],
-    [gutters.warnGutter, DiagnosticSeverity.Warning],
-    [gutters.infoGutter, DiagnosticSeverity.Information],
-    [gutters.hintGutter, DiagnosticSeverity.Hint],
-  ];
 
   function updateDiagnosticsOnly(editor: TextEditor | undefined) {
     if (!editor) return;
@@ -69,7 +55,7 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
       diagLineEnabled,
     );
 
-    for (const [gutter, severity] of gutterPairs) {
+    for (const [severity, gutter] of gutters.bySeverity) {
       const matched = gutterBySeverity.get(severity) ?? [];
       const decorations: DecorationOptions[] = gutterEnabled
         ? matched.map((d) => ({ range: d.range, hoverMessage: d.message }))
@@ -78,16 +64,13 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
     }
 
     if (diagLineEnabled) {
-      const lineOptions: ILineOptions[] = inline.map((d) => {
-        const lineEnd = editor.document.lineAt(d.startLine).range.end;
-        return {
-          severity: d.severity,
-          message: d.message,
-          range: new Range(lineEnd, lineEnd),
-        };
-      });
+      const lineOptions: ILineOptions[] = inline.map((d) => ({
+        severity: d.severity,
+        message: d.message,
+        line: d.startLine,
+      }));
       diagLine.updateForTextDocument(editor.document.uri, lineOptions);
-      diagLine.showLineDecoratorForDocument(editor.document.uri);
+      diagLine.showForEditor(editor);
     }
   }
 
@@ -95,29 +78,26 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
     if (!editor) return;
     updateDiagnosticsOnly(editor);
     better.analyzeDocument(editor.document);
-    better.showForDocument(editor.document.uri);
+    better.showForEditor(editor);
   }
 
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let diagTimeout: ReturnType<typeof setTimeout> | undefined;
+  const updateDebouncer = createDebouncer(() => updateAll(deps.getActiveEditor()), 200);
+  const diagDebouncer = createDebouncer(() => updateDiagnosticsOnly(deps.getActiveEditor()), 200);
 
   const scheduleUpdate = (immediate = false) => {
-    if (timeout) clearTimeout(timeout);
     if (immediate) {
+      updateDebouncer.cancel();
       updateAll(deps.getActiveEditor());
       return;
     }
-    timeout = setTimeout(() => updateAll(deps.getActiveEditor()), 200);
+    updateDebouncer.schedule();
   };
 
-  const scheduleDiagnosticsUpdate = () => {
-    if (diagTimeout) clearTimeout(diagTimeout);
-    diagTimeout = setTimeout(() => updateDiagnosticsOnly(deps.getActiveEditor()), 200);
-  };
+  const scheduleDiagnosticsUpdate = () => diagDebouncer.schedule();
 
   function dispose() {
-    if (timeout) clearTimeout(timeout);
-    if (diagTimeout) clearTimeout(diagTimeout);
+    updateDebouncer.cancel();
+    diagDebouncer.cancel();
   }
 
   return { updateDiagnosticsOnly, updateAll, scheduleUpdate, scheduleDiagnosticsUpdate, dispose };

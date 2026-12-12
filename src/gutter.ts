@@ -1,28 +1,27 @@
 import * as vscode from "vscode";
 
+const ICONS: [vscode.DiagnosticSeverity, string][] = [
+  [vscode.DiagnosticSeverity.Error, "error"],
+  [vscode.DiagnosticSeverity.Warning, "warn"],
+  [vscode.DiagnosticSeverity.Information, "info"],
+  [vscode.DiagnosticSeverity.Hint, "hint"],
+];
+
 export function createGutterDecorators(context: Pick<vscode.ExtensionContext, "asAbsolutePath">) {
-  const createDeco = (icon: string) =>
-    vscode.window.createTextEditorDecorationType({
-      gutterIconPath: context.asAbsolutePath(`images/${icon}.svg`),
-      gutterIconSize: "80%",
-    });
-
-  const errorGutter = createDeco("error");
-  const warnGutter = createDeco("warn");
-  const infoGutter = createDeco("info");
-  const hintGutter = createDeco("hint");
-
-  const disposables = [errorGutter, warnGutter, infoGutter, hintGutter];
+  const bySeverity: ReadonlyMap<vscode.DiagnosticSeverity, vscode.TextEditorDecorationType> =
+    new Map(
+      ICONS.map(([severity, icon]) => [
+        severity,
+        vscode.window.createTextEditorDecorationType({
+          gutterIconPath: context.asAbsolutePath(`images/${icon}.svg`),
+          gutterIconSize: "80%",
+        }),
+      ]),
+    );
 
   function dispose() {
-    for (const d of disposables) d.dispose();
+    for (const d of bySeverity.values()) d.dispose();
   }
 
-  return {
-    errorGutter,
-    warnGutter,
-    infoGutter,
-    hintGutter,
-    dispose,
-  };
+  return { bySeverity, dispose };
 }

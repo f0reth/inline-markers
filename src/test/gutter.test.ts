@@ -1,5 +1,7 @@
 import * as assert from "node:assert";
 
+import * as vscode from "vscode";
+
 import { createGutterDecorators } from "../gutter";
 
 const stubContext = {
@@ -7,30 +9,35 @@ const stubContext = {
 };
 
 suite("GutterDecorators — API", () => {
-  test("createGutterDecorators returns 4 gutter properties and a dispose function", () => {
+  const SEVERITIES = [
+    vscode.DiagnosticSeverity.Error,
+    vscode.DiagnosticSeverity.Warning,
+    vscode.DiagnosticSeverity.Information,
+    vscode.DiagnosticSeverity.Hint,
+  ];
+
+  test("bySeverity holds exactly the 4 severities, in Error → Hint order", () => {
     const gutters = createGutterDecorators(stubContext);
-    assert.strictEqual(typeof gutters.errorGutter, "object");
-    assert.strictEqual(typeof gutters.warnGutter, "object");
-    assert.strictEqual(typeof gutters.infoGutter, "object");
-    assert.strictEqual(typeof gutters.hintGutter, "object");
+    assert.deepStrictEqual([...gutters.bySeverity.keys()], SEVERITIES);
     assert.strictEqual(typeof gutters.dispose, "function");
     gutters.dispose();
   });
 
-  test("all 4 gutters have a dispose method (are TextEditorDecorationType instances)", () => {
+  test("every severity maps to a decoration type (has a dispose method)", () => {
     const gutters = createGutterDecorators(stubContext);
-    assert.strictEqual(typeof gutters.errorGutter.dispose, "function");
-    assert.strictEqual(typeof gutters.warnGutter.dispose, "function");
-    assert.strictEqual(typeof gutters.infoGutter.dispose, "function");
-    assert.strictEqual(typeof gutters.hintGutter.dispose, "function");
+    for (const severity of SEVERITIES) {
+      assert.strictEqual(
+        typeof gutters.bySeverity.get(severity)?.dispose,
+        "function",
+        `severity ${severity}`,
+      );
+    }
     gutters.dispose();
   });
 
-  test("all 4 gutters are distinct object references", () => {
+  test("the 4 decoration types are distinct object references", () => {
     const gutters = createGutterDecorators(stubContext);
-    const decos = [gutters.errorGutter, gutters.warnGutter, gutters.infoGutter, gutters.hintGutter];
-    const unique = new Set(decos);
-    assert.strictEqual(unique.size, 4);
+    assert.strictEqual(new Set(gutters.bySeverity.values()).size, 4);
     gutters.dispose();
   });
 
