@@ -1,6 +1,7 @@
 import { DecorationOptions, Range, TextEditor, Uri, languages } from "vscode";
 
 import { createBetterComments } from "./comments";
+import { createDebouncer } from "./debounce";
 import { ILineOptions, createDiagnosticLine } from "./diagnostic-line";
 import { SplitDiagnosticInput, splitDiagnostics } from "./diagnostic-split";
 import { createGutterDecorators } from "./gutter";
@@ -26,7 +27,7 @@ interface DiagnosticItem extends SplitDiagnosticInput {
 
 // extension.ts の診断更新パイプライン（ガター + インライン行 + コメント）をまとめたファクトリ。
 // 振り分けの中核は純粋関数 splitDiagnostics に委譲し、ここは VS Code API への配線に徹する。
-// 状態（timeout / diagTimeout）はクロージャに閉じ込め、
+// 状態（2 つのデバウンサ）はクロージャに閉じ込め、
 // 外部依存（gutters / diagLine / better / ブックマーク / enabled フラグ / アクティブエディタ）は注入する。
 export function createDiagnosticPipeline(deps: PipelineDeps) {
   const { gutters, diagLine, better, getBookmarkedLines } = deps;
@@ -80,26 +81,23 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
     better.showForEditor(editor);
   }
 
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let diagTimeout: ReturnType<typeof setTimeout> | undefined;
+  const updateDebouncer = createDebouncer(() => updateAll(deps.getActiveEditor()), 200);
+  const diagDebouncer = createDebouncer(() => updateDiagnosticsOnly(deps.getActiveEditor()), 200);
 
   const scheduleUpdate = (immediate = false) => {
-    if (timeout) clearTimeout(timeout);
     if (immediate) {
+      updateDebouncer.cancel();
       updateAll(deps.getActiveEditor());
       return;
     }
-    timeout = setTimeout(() => updateAll(deps.getActiveEditor()), 200);
+    updateDebouncer.schedule();
   };
 
-  const scheduleDiagnosticsUpdate = () => {
-    if (diagTimeout) clearTimeout(diagTimeout);
-    diagTimeout = setTimeout(() => updateDiagnosticsOnly(deps.getActiveEditor()), 200);
-  };
+  const scheduleDiagnosticsUpdate = () => diagDebouncer.schedule();
 
   function dispose() {
-    if (timeout) clearTimeout(timeout);
-    if (diagTimeout) clearTimeout(diagTimeout);
+    updateDebouncer.cancel();
+    diagDebouncer.cancel();
   }
 
   return { updateDiagnosticsOnly, updateAll, scheduleUpdate, scheduleDiagnosticsUpdate, dispose };

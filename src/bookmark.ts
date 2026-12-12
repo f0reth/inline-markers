@@ -12,6 +12,7 @@ import {
   window,
 } from "vscode";
 
+import { createDebouncer } from "./debounce";
 import { Bookmark } from "./types";
 
 const STORAGE_KEY = "inline-markers.bookmarks";
@@ -93,18 +94,16 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
 
   // shift-driven tree notifications are debounced so that a burst of edits
   // (e.g. holding Enter) collapses into a single refresh per uri
-  let shiftNotifyTimer: ReturnType<typeof setTimeout> | undefined;
   const pendingShiftUris = new Set<string>();
+  const shiftNotifier = createDebouncer(() => {
+    const uris = [...pendingShiftUris];
+    pendingShiftUris.clear();
+    for (const u of uris) _onDidChange.fire(u);
+  }, 300);
 
   function scheduleShiftNotify(uriStr: string): void {
     pendingShiftUris.add(uriStr);
-    if (shiftNotifyTimer) clearTimeout(shiftNotifyTimer);
-    shiftNotifyTimer = setTimeout(() => {
-      shiftNotifyTimer = undefined;
-      const uris = [...pendingShiftUris];
-      pendingShiftUris.clear();
-      for (const u of uris) _onDidChange.fire(u);
-    }, 300);
+    shiftNotifier.schedule();
   }
 
   function persist(): Promise<void> {
@@ -193,7 +192,7 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
   }
 
   function dispose(): void {
-    if (shiftNotifyTimer) clearTimeout(shiftNotifyTimer);
+    shiftNotifier.cancel();
     gutterDeco.dispose();
     _onDidChange.dispose();
   }
