@@ -26,7 +26,7 @@ suite("extension — activation", () => {
       result !== null && typeof result === "object" && "activationDuration" in result,
       "activate() should return an object with activationDuration",
     );
-    const duration: unknown = Reflect.get(result as object, "activationDuration");
+    const duration: unknown = Reflect.get(result, "activationDuration");
     assert.strictEqual(typeof duration, "number", "activationDuration should be a number");
   });
 

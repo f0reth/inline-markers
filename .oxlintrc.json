@@ -5,7 +5,12 @@
     "correctness": "error",
     "suspicious": "warn"
   },
-  "ignorePatterns": ["dist", "node_modules", "esbuild.js"],
+  "ignorePatterns": [
+    "dist",
+    "node_modules",
+    "esbuild.js",
+    "src/test/bench/fixtures" // ベンチマークの入力データ（製品コードではない）
+  ],
   "env": {
     "esnext": true,
     "node": true
@@ -62,6 +67,7 @@
     "no-sparse-arrays": "error", // スパース配列（[1,,3]）を禁止
     "no-this-before-super": "error", // super()呼び出し前のthis参照を禁止
     "no-undef": "off", // TypeScriptが解決するため不要
+    "no-underscore-dangle": "off", // クロージャ内の非公開状態を _ 接頭辞で示す規約のため無効
     "no-unassigned-vars": "error", // 代入されていない変数の参照を禁止
     "no-unreachable": "error", // 到達不能なコードを禁止
     "no-unsafe-finally": "error", // finallyブロック内での制御フロー文（return等）を禁止
@@ -151,5 +157,14 @@
     "unicorn/prefer-string-starts-ends-with": "error", // startsWithやendsWithの使用を推奨
     "use-isnan": "error", // NaNとの比較にisNaN()の使用を強制
     "valid-typeof": "off" // TypeScriptが検知するため不要
-  }
+  },
+  "overrides": [
+    {
+      // mocha の suite 内にヘルパーを置くのは慣用なので、テストでは関数スコープの指摘を無効化
+      "files": ["src/test/**/*.ts"],
+      "rules": {
+        "unicorn/consistent-function-scoping": "off"
+      }
+    }
+  ]
 }
