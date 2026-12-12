@@ -62,7 +62,6 @@ export function activate(context: ExtensionContext) {
       maxLineLength: config.get("diagnosticLine.maxLineLength", 120),
       collapseMode: config.get<DiagnosticCollapseMode>("diagnosticLine.collapseMode", "concat"),
     });
-    better.updateSettingsAndRecreate();
   }
 
   updateSettings();
@@ -109,17 +108,15 @@ export function activate(context: ExtensionContext) {
       diagLine.removeForTextDocument(doc.uri);
     }),
     workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration("inline-markers")) {
-        updateSettings();
-        scheduleUpdate(true);
-      }
-      if (
-        e.affectsConfiguration("inline-markers.comments.tags") ||
-        e.affectsConfiguration("inline-markers.comments.exclude") ||
-        e.affectsConfiguration("inline-markers.comments.multilineComments")
-      ) {
+      if (!e.affectsConfiguration("inline-markers")) return;
+      updateSettings();
+      if (e.affectsConfiguration("inline-markers.comments")) {
+        // recreate the tag decorators before scheduleUpdate(true) draws with them: disposing
+        // them afterwards would clear the active editor's tag highlights until the next update
+        better.updateSettingsAndRecreate();
         void markersTreeProvider.refreshAll();
       }
+      scheduleUpdate(true);
     }),
     languages.onDidChangeDiagnostics(() => scheduleDiagnosticsUpdate()),
     { dispose: () => better.dispose() },
