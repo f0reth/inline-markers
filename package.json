@@ -22,7 +22,8 @@
     "package": "pnpm run lint && node esbuild.js --production",
     "lint": "oxlint --type-aware --type-check",
     "fmt": "oxfmt",
-    "bench": "node esbuild.js --bench && vscode-test --config .vscode-test.mjs --label bench",
+    "bench": "node esbuild.js --bench && vscode-test --config .vscode-test.mjs --label bench-activation --label bench && node --expose-gc dist/test/bench/scanner-runner.js",
+    "bench:scanner": "node esbuild.js --bench && node --expose-gc dist/test/bench/scanner-runner.js",
     "test": "pnpm run compile && vscode-test --label test"
   },
   "devDependencies": {

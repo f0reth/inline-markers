@@ -7,7 +7,8 @@ Guide for coding agents working in this repository.
 ```bash
 pnpm run compile   # lint + esbuild bundle
 pnpm run test      # compile, then run all tests in the VS Code Extension Development Host
-pnpm run bench     # benchmarks
+pnpm run bench     # benchmarks (activation, Extension Host benches, then scanText in plain Node)
+pnpm run bench:scanner  # scanText benchmark only (plain Node, no VS Code)
 pnpm run watch     # esbuild + tsc type-check in parallel
 pnpm run lint      # oxlint (type-aware, see .oxlintrc.json)
 pnpm run fmt       # oxfmt
@@ -15,6 +16,8 @@ pnpm run package   # production build
 ```
 
 Tests run via `@vscode/test-cli`. All `src/test/**/*.test.ts` compile to `dist/test/` and run together under the `test` label; running a single file requires editing `.vscode-test.mjs`.
+
+Benchmarks live in `src/test/bench/`. The `bench` label runs in a host whose development extension is an empty stub (`src/test/bench/stub-extension`), so inline-markers itself is not loaded and its event handlers cannot run during measurement; each bench creates and measures its own instances. Only `bench-activation` loads the real extension. `node esbuild.js --bench` also generates the workspace the markers-tree bench scans (`dist/test/bench/workspace`).
 
 ## Architecture
 
@@ -29,6 +32,7 @@ VS Code extension. `src/extension.ts` is the entry point: it wires the subsystem
 | `comment-scanner.ts`             | Pure, vscode-independent tag comment scanner (`compileMatcher`, `scanText`, exclude globs)                                                              |
 | `comments.ts`                    | `createBetterComments`: per-tag decorations on top of the scanner                                                                                       |
 | `bookmark.ts`                    | Bookmarks persisted in `workspaceState`; `applyShift` (pure) adjusts lines on edits                                                                     |
+| `text-change-handler.ts`         | `onDidChangeTextDocument` handler: immediate inline re-show on single-line edits, `scheduleUpdate`, bookmark shift                                      |
 | `markers-tree.ts`                | Sidebar view (`inline-markers.markers`): Bookmarks and TODO/FIXME sections, lazily refreshed only while visible                                         |
 | `configurations.ts` / `types.ts` | Default tags/excludes and shared types                                                                                                                  |
 

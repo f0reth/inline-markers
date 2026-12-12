@@ -1,35 +1,45 @@
+import * as assert from "node:assert";
+
 import * as vscode from "vscode";
 
+import { createBookmarkManager } from "../../bookmark";
 import { createBetterComments } from "../../comments";
 import { createDiagnosticLine } from "../../diagnostic-line";
 import { createDiagnosticPipeline } from "../../diagnostic-pipeline";
 import { createGutterDecorators } from "../../gutter";
-import { BenchResult, loadFixtureDocuments, measure, printResults } from "./utils";
+import { createTextChangeHandler } from "../../text-change-handler";
+import { BenchResult, avgOf, printResults, summarize } from "./stats";
+import {
+  DIAG_LINE_SETTINGS,
+  benchContext,
+  loadFixtureDocuments,
+  makeDiagnostics,
+  openRealisticEditor,
+} from "./utils";
 
-const SEVERITIES = [
-  vscode.DiagnosticSeverity.Error,
-  vscode.DiagnosticSeverity.Warning,
-  vscode.DiagnosticSeverity.Information,
-  vscode.DiagnosticSeverity.Hint,
-];
-
-// offset で内容を変えることで、反復ごとに診断セットが実際にチャーンする（同一参照の再利用を避ける）。
-function makeDiagnostics(count: number, lineCount: number, offset = 0): vscode.Diagnostic[] {
-  return Array.from({ length: count }, (_, i) => {
-    const line = (i + offset) % lineCount;
-    return new vscode.Diagnostic(
-      new vscode.Range(line, 0, line, 1),
-      `Diagnostic #${i} (rev ${offset})`,
-      SEVERITIES[i % SEVERITIES.length],
-    );
-  });
+// workspaceState の代用。update が即座に解決するので、計測にはブックマーク処理の CPU コストだけが乗る。
+function createMemoryMemento(): vscode.Memento {
+  const store = new Map<string, unknown>();
+  return {
+    keys: (): readonly string[] => [...store.keys()],
+    get: <T>(key: string, defaultValue?: T): T => {
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      return (store.has(key) ? store.get(key) : defaultValue) as T;
+    },
+    update: (key: string, value: unknown): Thenable<void> => {
+      store.set(key, value);
+      return Promise.resolve();
+    },
+  };
 }
 
-// updateAll 末尾の showForDocument 呼び出しをカウント用ラッパで包む。実体は呼びつつ、
-// 呼び出し回数のインクリメントと「次回完了」Promise の resolve だけを追加する。
-// 本体ロジック（diagnostic-pipeline.ts）には計測コードを混入させない方針のための注入。
-function createCountingBetter(real: ReturnType<typeof createBetterComments>) {
+// デバウンス後に実行される updateAll の所要時間と回数を、本体コードに計測処理を混ぜずに取る。
+// scheduleUpdate のタイマーは getActiveEditor() を呼んでから updateAll を実行し、updateAll は
+// showForDocument で終わるので、この 2 点を包んで区間を測る。
+function createUpdateProbe(real: ReturnType<typeof createBetterComments>) {
   let executed = 0;
+  let startedAt = 0;
+  let durations: number[] = [];
   let resolveNext: (() => void) | undefined;
 
   const better: ReturnType<typeof createBetterComments> = {
@@ -37,6 +47,7 @@ function createCountingBetter(real: ReturnType<typeof createBetterComments>) {
     showForDocument: (uri) => {
       real.showForDocument(uri);
       executed++;
+      durations.push(performance.now() - startedAt);
       const r = resolveNext;
       resolveNext = undefined;
       r?.();
@@ -45,9 +56,15 @@ function createCountingBetter(real: ReturnType<typeof createBetterComments>) {
 
   return {
     better,
+    getActiveEditor: () => {
+      startedAt = performance.now();
+      return vscode.window.activeTextEditor;
+    },
     getExecuted: () => executed,
+    getDurations: () => durations,
     reset: () => {
       executed = 0;
+      durations = [];
     },
     // 次回の updateAll 完了（= showForDocument 呼び出し）を待つ Promise を張る。
     waitForNext: () => new Promise<void>((resolve) => (resolveNext = resolve)),
@@ -55,130 +72,148 @@ function createCountingBetter(real: ReturnType<typeof createBetterComments>) {
 }
 
 export async function runLoadBench() {
-  // NOTE: ext.activate() は呼ばない。bench-load は実 TextEditor.edit を発火するため、
-  // 本体が活性化していると onDidChangeTextDocument が二重に反応して致命的に汚染される。
-  const ext = vscode.extensions.getExtension("f0reth.inline-markers")!;
-  const context = {
-    asAbsolutePath: (p: string) => vscode.Uri.joinPath(ext.extensionUri, p).fsPath,
-  };
-
-  const gutters = createGutterDecorators(context);
+  const gutters = createGutterDecorators(benchContext);
   const diagLine = createDiagnosticLine();
-  diagLine.updateSettings({
-    showLine: true,
-    errorLabelBg: "#d32f2f88",
-    warnLabelBg: "#ff980088",
-    errFontColor: "#efefef",
-    warnFontColor: "#000000",
-    maxLineLength: 120,
-    collapseMode: "concat",
-  });
+  diagLine.updateSettings(DIAG_LINE_SETTINGS);
   const realBetter = createBetterComments();
-  const counting = createCountingBetter(realBetter);
+  const probe = createUpdateProbe(realBetter);
+  const bookmarkManager = createBookmarkManager(
+    { ...benchContext, workspaceState: createMemoryMemento() },
+    () => {},
+  );
 
   const collection = vscode.languages.createDiagnosticCollection("bench-load");
 
   const pipeline = createDiagnosticPipeline({
     gutters,
     diagLine,
-    better: counting.better,
-    getBookmarkedLines: () => new Set<number>(),
+    better: probe.better,
+    getBookmarkedLines: (uri) => bookmarkManager.getBookmarkedLines(uri),
     isGutterEnabled: () => true,
     isDiagLineEnabled: () => true,
+    getActiveEditor: probe.getActiveEditor,
+  });
+
+  // extension.ts が onDidChangeTextDocument に登録するのと同じハンドラ
+  const handleTextChange = createTextChangeHandler({
+    diagLine,
+    bookmarkManager,
+    scheduleUpdate: () => pipeline.scheduleUpdate(),
     getActiveEditor: () => vscode.window.activeTextEditor,
   });
 
   const results: BenchResult[] = [];
 
-  // --- シナリオ 1: 高速タイピング連打 -------------------------------------
-  // 実 TextEditor.edit で連続編集を発火し、各編集後に実 scheduleUpdate() を呼ぶ。
-  // 200ms デバウンスにより複数スケジュールは 1 回の updateAll にコアレッシングされる。
+  // --- シナリオ 1: キー入力 ------------------------------------------------
+  // 実 TextEditor.edit で連続編集し、1 キーごとのハンドラ所要時間（＝入力のたびに
+  // メインスレッドを占有する時間）と、デバウンス後の updateAll 所要時間を分けて取る。
   {
     const editsPerBurst = 20;
-    const iterations = 10;
-    const doc = await vscode.workspace.openTextDocument({
-      content: "const x = 1;\n".repeat(200),
-      language: "typescript",
+    const bursts = 10;
+    const editor = await openRealisticEditor(2000);
+    const { document: doc } = editor;
+    const uriStr = doc.uri.toString();
+    collection.set(doc.uri, makeDiagnostics(1000, doc.lineCount));
+    for (let line = 0; line < doc.lineCount; line += 10) {
+      await bookmarkManager.toggle(uriStr, line);
+    }
+    pipeline.updateAll(editor); // 入力開始時点の状態（インライン診断表示済み）を作る
+
+    let handlerTimes: number[] = [];
+    const sub = vscode.workspace.onDidChangeTextDocument(async (e) => {
+      if (e.document !== doc) return;
+      const t0 = performance.now();
+      await handleTextChange(e);
+      handlerTimes.push(performance.now() - t0);
     });
-    const editor = await vscode.window.showTextDocument(doc);
-    collection.set(doc.uri, makeDiagnostics(200, doc.lineCount));
 
-    let scheduled = 0;
-    const convergeTimes: number[] = [];
-    counting.reset();
-
-    const result = await measure(
-      `load typing-burst (${editsPerBurst} edits/burst)`,
-      async () => {
+    const typeBursts = async (label: string, text: string) => {
+      handlerTimes = [];
+      probe.reset();
+      for (let b = 0; b < bursts; b++) {
         for (let i = 0; i < editsPerBurst; i++) {
-          await editor.edit((b) => b.insert(new vscode.Position(0, 0), "/* */"));
-          pipeline.scheduleUpdate();
-          scheduled++;
+          await editor.edit((eb) => eb.insert(new vscode.Position(100, 0), text));
         }
-        // バーストの最後の編集から updateAll 完了までを計測する。
-        const t0 = performance.now();
-        await counting.waitForNext();
-        convergeTimes.push(performance.now() - t0);
-      },
-      { iterations, warmup: 0 },
-    );
-
-    const executed = counting.getExecuted();
-    const convergeAvg = convergeTimes.reduce((s, v) => s + v, 0) / convergeTimes.length;
-    result.extra = {
-      scheduled,
-      executed,
-      coalesced: scheduled - executed,
-      convergeAvgMs: convergeAvg,
+        await probe.waitForNext();
+      }
+      // 各バーストがデバウンスで 1 回の updateAll にまとまっていること
+      assert.strictEqual(probe.getExecuted(), bursts);
+      assert.strictEqual(handlerTimes.length, bursts * editsPerBurst);
+      results.push(
+        summarize(`load keystroke handler (${label}, 1000 diag, 200 bookmarks)`, handlerTimes),
+        summarize(`load debounced updateAll after burst (${label})`, probe.getDurations()),
+      );
     };
-    results.push(result);
+
+    // 文字入力: 行番号が変わらない → インライン診断の即時再表示のみ、ブックマーク移動なし
+    await typeBursts("char", "x");
+    // Enter: 以降の行がずれる → ブックマーク移動 + 永続化 + ガター再描画
+    await typeBursts("enter", "\n");
+
+    sub.dispose();
   }
 
-  // --- シナリオ 2: 多数ファイル＋診断チャーン -----------------------------
-  // 複数ドキュメントを開き、反復ごとに診断を変化させつつ showTextDocument で
-  // アクティブを切替えて updateAll。切替えあたりレイテンシ分布と heapUsed 差分を見る。
+  // --- シナリオ 2: エディタ切替 ----------------------------------------------
+  // 実際のファイルを切り替えながら診断を変化させる。showTextDocument の往復（VS Code 側）と、
+  // 切替後の updateAll（拡張機能側）を分けて取る。
   {
     const docs = await loadFixtureDocuments();
-    let tick = 0;
-    const result = await measure(
-      `load multi-file churn (${docs.length} files)`,
-      async () => {
-        const d = docs[tick % docs.length];
-        const count = Math.min(50, d.lineCount);
-        collection.set(d.uri, makeDiagnostics(count, d.lineCount, tick));
-        const ed = await vscode.window.showTextDocument(d);
-        pipeline.updateAll(ed);
-        tick++;
-      },
-      { iterations: 60, warmup: docs.length, measureHeap: true },
+    const warmup = docs.length;
+    const iterations = 60;
+    const switchTimes: number[] = [];
+    const updateTimes: number[] = [];
+    let heapBefore = 0;
+    for (let tick = 0; tick < warmup + iterations; tick++) {
+      if (tick === warmup) heapBefore = process.memoryUsage().heapUsed;
+      const d = docs[tick % docs.length];
+      collection.set(d.uri, makeDiagnostics(Math.min(50, d.lineCount), d.lineCount, tick));
+      const t0 = performance.now();
+      const ed = await vscode.window.showTextDocument(d);
+      const t1 = performance.now();
+      pipeline.updateAll(ed);
+      const t2 = performance.now();
+      if (tick >= warmup) {
+        switchTimes.push(t1 - t0);
+        updateTimes.push(t2 - t1);
+      }
+    }
+    results.push(
+      summarize(`load updateAll on editor switch (${docs.length} files)`, updateTimes, {
+        showTextDocumentAvgMs: avgOf(switchTimes),
+        heapUsedDelta: process.memoryUsage().heapUsed - heapBefore,
+      }),
     );
-    results.push(result);
   }
 
   // --- シナリオ 3: 巨大ファイル＋連続診断更新 -----------------------------
-  // 1 万行ドキュメントで診断セットを毎反復差し替え、updateDiagnosticsOnly を連続実行。
+  // 1 万行の文書で毎回内容の違う診断セットに差し替え、updateDiagnosticsOnly を連続実行する。
+  // 診断の生成と collection.set は診断を出す側（言語サーバ）のコストなので計測区間から外す。
   {
-    const lineCount = 10001;
-    const doc = await vscode.workspace.openTextDocument({
-      content: "\n".repeat(lineCount),
-      language: "plaintext",
-    });
-    const editor = await vscode.window.showTextDocument(doc);
-    let tick = 0;
-    const result = await measure(
-      `load huge-file diagnostic churn (5000 diag)`,
-      () => {
-        collection.set(doc.uri, makeDiagnostics(5000, lineCount, tick));
-        pipeline.updateDiagnosticsOnly(editor);
-        tick++;
-      },
-      { iterations: 50, warmup: 5, measureHeap: true },
+    const lineCount = 10000;
+    const editor = await openRealisticEditor(lineCount);
+    const { uri } = editor.document;
+    const variants = Array.from({ length: 4 }, (_, v) => makeDiagnostics(5000, lineCount, v * 7));
+    const warmup = 5;
+    const iterations = 50;
+    const times: number[] = [];
+    let heapBefore = 0;
+    for (let tick = 0; tick < warmup + iterations; tick++) {
+      if (tick === warmup) heapBefore = process.memoryUsage().heapUsed;
+      collection.set(uri, variants[tick % variants.length]);
+      const t0 = performance.now();
+      pipeline.updateDiagnosticsOnly(editor);
+      if (tick >= warmup) times.push(performance.now() - t0);
+    }
+    results.push(
+      summarize("load huge-file diagnostic churn (5000 diag)", times, {
+        heapUsedDelta: process.memoryUsage().heapUsed - heapBefore,
+      }),
     );
-    results.push(result);
   }
 
   collection.dispose();
   pipeline.dispose();
+  bookmarkManager.dispose();
   realBetter.dispose();
   gutters.dispose();
   diagLine.dispose();

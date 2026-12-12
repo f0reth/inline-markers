@@ -1,0 +1,10 @@
+{
+  "name": "inline-markers-bench-host",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Empty extension used as the Extension Development Host for benchmarks, so that inline-markers itself is not loaded and its event handlers do not run during measurement.",
+  "publisher": "bench",
+  "engines": {
+    "vscode": "^1.115.0"
+  }
+}

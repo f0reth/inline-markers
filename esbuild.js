@@ -27,6 +27,26 @@ const esbuildProblemMatcherPlugin = {
   },
 };
 
+// Workspace opened by the `bench` test label and fully scanned by the markers-tree bench:
+// PACKAGES copies of the fixtures under src/, plus files the scan must skip (README.md via
+// inline-markers.comments.exclude, node_modules via the default search.exclude).
+const BENCH_PACKAGES = 50;
+
+function generateBenchWorkspace(fixtureDir, outDir) {
+  fs.rmSync(outDir, { recursive: true, force: true });
+  const fixtures = fs.readdirSync(fixtureDir).filter((f) => f.endsWith(".ts"));
+  const copyFixtures = (dir) => {
+    fs.mkdirSync(dir, { recursive: true });
+    for (const f of fixtures) fs.copyFileSync(path.join(fixtureDir, f), path.join(dir, f));
+  };
+  for (let i = 0; i < BENCH_PACKAGES; i++) {
+    const dir = path.join(outDir, "src", `pkg-${String(i).padStart(2, "0")}`);
+    copyFixtures(dir);
+    fs.writeFileSync(path.join(dir, "README.md"), "# Package\n\n<!-- TODO: excluded -->\n");
+  }
+  copyFixtures(path.join(outDir, "node_modules", "dep"));
+}
+
 async function main() {
   const ctx = await esbuild.context({
     entryPoints: ["src/extension.ts"],
@@ -86,12 +106,16 @@ async function main() {
 
   if (bench) {
     const benchCtx = await esbuild.context({
-      entryPoints: ["src/test/bench/runner.ts"],
+      entryPoints: [
+        "src/test/bench/runner.ts",
+        "src/test/bench/runner-activation.ts",
+        "src/test/bench/scanner-runner.ts",
+      ],
       bundle: true,
       format: "cjs",
       platform: "node",
       target: "node24",
-      outfile: "dist/test/bench/runner.js",
+      outdir: "dist/test/bench",
       external: ["vscode"],
       sourcemap: true,
       logLevel: "info",
@@ -102,9 +126,8 @@ async function main() {
 
     const srcFixtures = path.join("src", "test", "bench", "fixtures");
     const distFixtures = path.join("dist", "test", "bench", "fixtures");
-    if (fs.existsSync(srcFixtures)) {
-      fs.cpSync(srcFixtures, distFixtures, { recursive: true });
-    }
+    fs.cpSync(srcFixtures, distFixtures, { recursive: true });
+    generateBenchWorkspace(srcFixtures, path.join("dist", "test", "bench", "workspace"));
   }
 }
 
