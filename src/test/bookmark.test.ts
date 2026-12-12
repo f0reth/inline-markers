@@ -218,10 +218,15 @@ suite("BookmarkManager — navigation with active editor", () => {
     editor.selection = new vscode.Selection(line, 0, line, 0);
   }
 
-  async function activeLine(): Promise<number> {
-    // jump() fires showTextDocument without awaiting, so give the selection a tick to apply
-    await wait(150);
-    return vscode.window.activeTextEditor!.selection.active.line;
+  async function activeLine(expected: number): Promise<number> {
+    // jump() fires showTextDocument without awaiting, so poll until the selection
+    // reaches the expected line (a fixed delay is flaky on slow CI runners)
+    const current = () => vscode.window.activeTextEditor!.selection.active;
+    const deadline = Date.now() + 2000;
+    while (current().line !== expected && Date.now() < deadline) {
+      await wait(20);
+    }
+    return current().line;
   }
 
   test("navigateNext jumps to the first bookmark below the cursor", async () => {
@@ -235,11 +240,11 @@ suite("BookmarkManager — navigation with active editor", () => {
 
     setCursor(editor, 0);
     mgr.navigateNext();
-    assert.strictEqual(await activeLine(), 2);
+    assert.strictEqual(await activeLine(2), 2);
 
     setCursor(editor, 2);
     mgr.navigateNext();
-    assert.strictEqual(await activeLine(), 5);
+    assert.strictEqual(await activeLine(5), 5);
     mgr.dispose();
   });
 
@@ -253,7 +258,7 @@ suite("BookmarkManager — navigation with active editor", () => {
 
     setCursor(editor, 8);
     mgr.navigateNext();
-    assert.strictEqual(await activeLine(), 2);
+    assert.strictEqual(await activeLine(2), 2);
     mgr.dispose();
   });
 
@@ -267,7 +272,7 @@ suite("BookmarkManager — navigation with active editor", () => {
 
     setCursor(editor, 9);
     mgr.navigatePrevious();
-    assert.strictEqual(await activeLine(), 8);
+    assert.strictEqual(await activeLine(8), 8);
     mgr.dispose();
   });
 
@@ -281,7 +286,7 @@ suite("BookmarkManager — navigation with active editor", () => {
 
     setCursor(editor, 0);
     mgr.navigatePrevious();
-    assert.strictEqual(await activeLine(), 8);
+    assert.strictEqual(await activeLine(8), 8);
     mgr.dispose();
   });
 });
