@@ -78,14 +78,11 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
     }
 
     if (diagLineEnabled) {
-      const lineOptions: ILineOptions[] = inline.map((d) => {
-        const lineEnd = editor.document.lineAt(d.startLine).range.end;
-        return {
-          severity: d.severity,
-          message: d.message,
-          range: new Range(lineEnd, lineEnd),
-        };
-      });
+      const lineOptions: ILineOptions[] = inline.map((d) => ({
+        severity: d.severity,
+        message: d.message,
+        line: d.startLine,
+      }));
       diagLine.updateForTextDocument(editor.document.uri, lineOptions);
       diagLine.showForEditor(editor);
     }

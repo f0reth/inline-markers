@@ -11,7 +11,7 @@ function makeDiagnosticOpts(count: number, perLine: number): ILineOptions[] {
     return {
       severity: i % 2 === 0 ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
       message: `Diagnostic message #${i}`,
-      range: new vscode.Range(line, 0, line, 0),
+      line,
     };
   });
 }

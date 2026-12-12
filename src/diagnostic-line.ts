@@ -9,10 +9,11 @@ import {
   window,
 } from "vscode";
 
+// the line-end Range is built when rendering, against the document as it is at that moment
 export interface ILineOptions {
   severity: DiagnosticSeverity;
   message: string;
-  range: Range;
+  line: number;
 }
 
 export type DiagnosticCollapseMode = "concat" | "highest";
@@ -39,10 +40,9 @@ export function collapseByLine(
     if (o.severity !== DiagnosticSeverity.Error && o.severity !== DiagnosticSeverity.Warning) {
       continue;
     }
-    const { line } = o.range.start;
-    const group = byLine.get(line);
+    const group = byLine.get(o.line);
     if (group) group.push(o);
-    else byLine.set(line, [o]);
+    else byLine.set(o.line, [o]);
   }
 
   const result = new Map<number, { severity: DiagnosticSeverity; message: string }>();
@@ -88,8 +88,6 @@ export function createDiagnosticLine() {
     collapseMode: "concat",
   };
 
-  const categorizedOpts = new Map<DiagnosticSeverity, DecorationOptions[]>();
-
   function updateSettings(newSettings: IDiagnosticLineSettings) {
     settings = newSettings;
 
@@ -103,9 +101,6 @@ export function createDiagnosticLine() {
 
     lineDecorators.set(DiagnosticSeverity.Error, errorDeco);
     lineDecorators.set(DiagnosticSeverity.Warning, warnDeco);
-
-    categorizedOpts.clear();
-    for (const k of lineDecorators.keys()) categorizedOpts.set(k, []);
   }
 
   function updateForTextDocument(uri: Uri, opts: ILineOptions[]) {
@@ -119,7 +114,8 @@ export function createDiagnosticLine() {
     const opts = lineOpts.get(editor.document.uri.toString());
     if (!opts) return;
 
-    for (const k of categorizedOpts.keys()) categorizedOpts.set(k, []);
+    const categorizedOpts = new Map<DiagnosticSeverity, DecorationOptions[]>();
+    for (const k of lineDecorators.keys()) categorizedOpts.set(k, []);
 
     const collapsed = collapseByLine(opts, settings.collapseMode);
     for (const [line, { severity, message: rawMessage }] of collapsed) {

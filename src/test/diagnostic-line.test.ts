@@ -46,11 +46,9 @@ suite("DiagnosticLine — truncateMessage", () => {
 });
 
 suite("DiagnosticLine — collapseByLine", () => {
-  const range = (line: number) => new vscode.Range(line, 0, line, 5);
-
   test("single Error on a line passes through unchanged", () => {
     const result = collapseByLine(
-      [{ severity: vscode.DiagnosticSeverity.Error, message: "boom", range: range(0) }],
+      [{ severity: vscode.DiagnosticSeverity.Error, message: "boom", line: 0 }],
       "concat",
     );
     assert.strictEqual(result.size, 1);
@@ -63,8 +61,8 @@ suite("DiagnosticLine — collapseByLine", () => {
   test("concat joins multiple messages on the same line with ' / ' in input order", () => {
     const result = collapseByLine(
       [
-        { severity: vscode.DiagnosticSeverity.Error, message: "first", range: range(2) },
-        { severity: vscode.DiagnosticSeverity.Warning, message: "second", range: range(2) },
+        { severity: vscode.DiagnosticSeverity.Error, message: "first", line: 2 },
+        { severity: vscode.DiagnosticSeverity.Warning, message: "second", line: 2 },
       ],
       "concat",
     );
@@ -78,8 +76,8 @@ suite("DiagnosticLine — collapseByLine", () => {
   test("concat severity is the most severe (Error) even when Warning comes first", () => {
     const result = collapseByLine(
       [
-        { severity: vscode.DiagnosticSeverity.Warning, message: "w", range: range(0) },
-        { severity: vscode.DiagnosticSeverity.Error, message: "e", range: range(0) },
+        { severity: vscode.DiagnosticSeverity.Warning, message: "w", line: 0 },
+        { severity: vscode.DiagnosticSeverity.Error, message: "e", line: 0 },
       ],
       "concat",
     );
@@ -92,9 +90,9 @@ suite("DiagnosticLine — collapseByLine", () => {
   test("highest keeps only the first message at the top severity", () => {
     const result = collapseByLine(
       [
-        { severity: vscode.DiagnosticSeverity.Warning, message: "w1", range: range(1) },
-        { severity: vscode.DiagnosticSeverity.Error, message: "e1", range: range(1) },
-        { severity: vscode.DiagnosticSeverity.Error, message: "e2", range: range(1) },
+        { severity: vscode.DiagnosticSeverity.Warning, message: "w1", line: 1 },
+        { severity: vscode.DiagnosticSeverity.Error, message: "e1", line: 1 },
+        { severity: vscode.DiagnosticSeverity.Error, message: "e2", line: 1 },
       ],
       "highest",
     );
@@ -107,8 +105,8 @@ suite("DiagnosticLine — collapseByLine", () => {
   test("Info and Hint are dropped from the collapse result", () => {
     const result = collapseByLine(
       [
-        { severity: vscode.DiagnosticSeverity.Information, message: "i", range: range(0) },
-        { severity: vscode.DiagnosticSeverity.Hint, message: "h", range: range(0) },
+        { severity: vscode.DiagnosticSeverity.Information, message: "i", line: 0 },
+        { severity: vscode.DiagnosticSeverity.Hint, message: "h", line: 0 },
       ],
       "concat",
     );
@@ -118,8 +116,8 @@ suite("DiagnosticLine — collapseByLine", () => {
   test("Error/Warning collapse drops co-located Info on the same line", () => {
     const result = collapseByLine(
       [
-        { severity: vscode.DiagnosticSeverity.Error, message: "e", range: range(0) },
-        { severity: vscode.DiagnosticSeverity.Information, message: "i", range: range(0) },
+        { severity: vscode.DiagnosticSeverity.Error, message: "e", line: 0 },
+        { severity: vscode.DiagnosticSeverity.Information, message: "i", line: 0 },
       ],
       "concat",
     );
@@ -132,8 +130,8 @@ suite("DiagnosticLine — collapseByLine", () => {
   test("diagnostics on different lines are kept separate", () => {
     const result = collapseByLine(
       [
-        { severity: vscode.DiagnosticSeverity.Error, message: "a", range: range(0) },
-        { severity: vscode.DiagnosticSeverity.Error, message: "b", range: range(3) },
+        { severity: vscode.DiagnosticSeverity.Error, message: "a", line: 0 },
+        { severity: vscode.DiagnosticSeverity.Error, message: "b", line: 3 },
       ],
       "concat",
     );
@@ -175,22 +173,22 @@ suite("DiagnosticLine — lifecycle", () => {
         {
           severity: vscode.DiagnosticSeverity.Error,
           message: "err",
-          range: new vscode.Range(0, 0, 0, 3),
+          line: 0,
         },
         {
           severity: vscode.DiagnosticSeverity.Warning,
           message: "warn",
-          range: new vscode.Range(1, 0, 1, 4),
+          line: 1,
         },
         {
           severity: vscode.DiagnosticSeverity.Information,
           message: "info",
-          range: new vscode.Range(2, 0, 2, 4),
+          line: 2,
         },
         {
           severity: vscode.DiagnosticSeverity.Hint,
           message: "hint",
-          range: new vscode.Range(3, 0, 3, 4),
+          line: 3,
         },
       ]);
       dl.showForEditor(editor);
@@ -208,7 +206,7 @@ suite("DiagnosticLine — lifecycle", () => {
       {
         severity: vscode.DiagnosticSeverity.Error,
         message: "error",
-        range: new vscode.Range(0, 0, 0, 5),
+        line: 0,
       },
     ]);
     assert.doesNotThrow(() => dl.showForEditor(editor));
@@ -245,7 +243,7 @@ suite("DiagnosticLine — lifecycle", () => {
     const opts = Array.from({ length: 1000 }, (_, i) => ({
       severity: vscode.DiagnosticSeverity.Error,
       message: `error ${i}`,
-      range: new vscode.Range(i, 0, i, 5),
+      line: i,
     }));
     assert.doesNotThrow(() => dl.updateForTextDocument(uri, opts));
     dl.dispose();
@@ -289,19 +287,5 @@ suite("DiagnosticLine — line-end placement invariant", () => {
       const range = new vscode.Range(lineEnd, lineEnd);
       assert.ok(range.isEmpty, `line ${i} zero-width range should be empty`);
     }
-  });
-
-  test("updateForTextDocument does not mutate the input range object", () => {
-    const dl = createDiagnosticLine();
-    const uri = vscode.Uri.file("/test/mutate.ts");
-    const range = new vscode.Range(0, 10, 0, 10);
-    const origStart = range.start.character;
-    const origEnd = range.end.character;
-    dl.updateForTextDocument(uri, [
-      { severity: vscode.DiagnosticSeverity.Error, message: "msg", range },
-    ]);
-    assert.strictEqual(range.start.character, origStart, "start.character should not be mutated");
-    assert.strictEqual(range.end.character, origEnd, "end.character should not be mutated");
-    dl.dispose();
   });
 });
