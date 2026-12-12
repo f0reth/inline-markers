@@ -20,17 +20,17 @@ Tests run via `@vscode/test-cli`. All `src/test/**/*.test.ts` compile to `dist/t
 
 VS Code extension. `src/extension.ts` is the entry point: it wires the subsystems and subscribes to VS Code events. `esbuild.js` bundles it to `dist/extension.js` (CJS, `vscode` external).
 
-| File | Role |
-|---|---|
-| `diagnostic-pipeline.ts` | Debounced update pipeline (`scheduleUpdate`, `scheduleDiagnosticsUpdate`, `updateDiagnosticsOnly`) driving gutter, inline line, and comment decorations |
-| `diagnostic-split.ts` | Pure function splitting diagnostics into gutter (bookmarked lines suppressed) and inline targets |
-| `gutter.ts` | Gutter icon decoration types per severity |
-| `diagnostic-line.ts` | End-of-line diagnostic messages via `after` decorations; `updateSettings` recreates decorators |
-| `comment-scanner.ts` | Pure, vscode-independent tag comment scanner (`compileMatcher`, `scanText`, exclude globs) |
-| `comments.ts` | `createBetterComments`: per-tag decorations on top of the scanner |
-| `bookmark.ts` | Bookmarks persisted in `workspaceState`; `applyShift` (pure) adjusts lines on edits |
-| `markers-tree.ts` | Sidebar view (`inline-markers.markers`): Bookmarks and TODO/FIXME sections, lazily refreshed only while visible |
-| `configurations.ts` / `types.ts` | Default tags/excludes and shared types |
+| File                             | Role                                                                                                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `diagnostic-pipeline.ts`         | Debounced update pipeline (`scheduleUpdate`, `scheduleDiagnosticsUpdate`, `updateDiagnosticsOnly`) driving gutter, inline line, and comment decorations |
+| `diagnostic-split.ts`            | Pure function splitting diagnostics into gutter (bookmarked lines suppressed) and inline targets                                                        |
+| `gutter.ts`                      | Gutter icon decoration types per severity                                                                                                               |
+| `diagnostic-line.ts`             | End-of-line diagnostic messages via `after` decorations; `updateSettings` recreates decorators                                                          |
+| `comment-scanner.ts`             | Pure, vscode-independent tag comment scanner (`compileMatcher`, `scanText`, exclude globs)                                                              |
+| `comments.ts`                    | `createBetterComments`: per-tag decorations on top of the scanner                                                                                       |
+| `bookmark.ts`                    | Bookmarks persisted in `workspaceState`; `applyShift` (pure) adjusts lines on edits                                                                     |
+| `markers-tree.ts`                | Sidebar view (`inline-markers.markers`): Bookmarks and TODO/FIXME sections, lazily refreshed only while visible                                         |
+| `configurations.ts` / `types.ts` | Default tags/excludes and shared types                                                                                                                  |
 
 ## Coding Rules
 
@@ -42,7 +42,9 @@ Do not use `class`. Manage state with closures and object literals (factory func
 // Bad
 class Foo {
   constructor(private bar: string) {}
-  getBar() { return this.bar; }
+  getBar() {
+    return this.bar;
+  }
 }
 
 // Good
