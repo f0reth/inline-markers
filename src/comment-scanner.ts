@@ -188,8 +188,8 @@ export function scanText(text: string, matcher: Matcher, multiline: boolean): Sc
 }
 
 // converts a VS Code-style glob (** * ? {a,b}) into an anchored RegExp. Paths are matched
-// with forward slashes. Used for the editor-side comments.exclude check (bulk scanning
-// delegates to workspace.findFiles' exclude argument).
+// with forward slashes. Callers pass workspace-relative paths (workspace.asRelativePath) so
+// that a pattern such as `src/gen/**` behaves the same as in workspace.findFiles' exclude.
 export function globToRegExp(glob: string): RegExp {
   const g = glob.replace(/\\/g, "/");
   let re = "";

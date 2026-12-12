@@ -53,6 +53,12 @@ function sameLines(a: Bookmark[], b: Bookmark[]): boolean {
   return true;
 }
 
+function jump(bookmark: Bookmark): void {
+  void window.showTextDocument(Uri.parse(bookmark.uri), {
+    selection: new Selection(new Position(bookmark.line, 0), new Position(bookmark.line, 0)),
+  });
+}
+
 type BookmarkContext = Pick<ExtensionContext, "asAbsolutePath" | "workspaceState">;
 
 export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?: string) => void) {
@@ -141,12 +147,6 @@ export function createBookmarkManager(context: BookmarkContext, onChanged: (uri?
   async function deleteBookmark(bookmark: Bookmark): Promise<void> {
     bookmarks = bookmarks.filter((b) => !(b.uri === bookmark.uri && b.line === bookmark.line));
     await commit(bookmark.uri);
-  }
-
-  function jump(bookmark: Bookmark): void {
-    void window.showTextDocument(Uri.parse(bookmark.uri), {
-      selection: new Selection(new Position(bookmark.line, 0), new Position(bookmark.line, 0)),
-    });
   }
 
   function navigateNext(): void {

@@ -166,6 +166,24 @@ function _getTreeItem(element: MarkersTreeNode): TreeItem {
   return element;
 }
 
+// prefers an already-open document (reflects unsaved edits, avoids opening new editors and
+// the language-server side effects that openTextDocument triggers); falls back to raw bytes.
+async function readText(uri: string): Promise<string | undefined> {
+  const open = workspace.textDocuments.find((d) => d.uri.toString() === uri);
+  if (open) return open.getText();
+  try {
+    const bytes = await workspace.fs.readFile(Uri.parse(uri));
+    if (bytes.length >= 2) {
+      if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+      if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+    }
+    // fatal: true — invalid UTF-8 (binary, Office files, etc.) throws → undefined
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 // max number of files scanned concurrently during a full refresh
 const SCAN_CONCURRENCY = 24;
 
@@ -178,26 +196,6 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
   let _dirty = true;
   let _scanning = false;
   let _rescan = false;
-
-  // prefers an already-open document (reflects unsaved edits, avoids opening new editors and
-  // the language-server side effects that openTextDocument triggers); falls back to raw bytes.
-  async function _readText(uri: string): Promise<string | undefined> {
-    const open = workspace.textDocuments.find((d) => d.uri.toString() === uri);
-    if (open) return open.getText();
-    try {
-      const bytes = await workspace.fs.readFile(Uri.parse(uri));
-      if (bytes.length >= 2) {
-        if (bytes[0] === 0xff && bytes[1] === 0xfe)
-          return new TextDecoder("utf-16le").decode(bytes);
-        if (bytes[0] === 0xfe && bytes[1] === 0xff)
-          return new TextDecoder("utf-16be").decode(bytes);
-      }
-      // fatal: true — invalid UTF-8 (binary, Office files, etc.) throws → undefined
-      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    } catch {
-      return undefined;
-    }
-  }
 
   function _toEntries(text: string, cfg: ScanConfig): CommentEntry[] {
     const entries: CommentEntry[] = [];
@@ -213,11 +211,12 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
   }
 
   async function _scanFileInto(uri: string, cfg: ScanConfig): Promise<void> {
-    if (isExcluded(Uri.parse(uri).path, cfg.excludeRes)) {
+    // match workspace-relative paths, consistent with the findFiles exclude in _doRefreshAll
+    if (isExcluded(workspace.asRelativePath(Uri.parse(uri), false), cfg.excludeRes)) {
       commentCache.delete(uri);
       return;
     }
-    const text = await _readText(uri);
+    const text = await readText(uri);
     if (text === undefined) return;
     const entries = _toEntries(text, cfg);
     if (entries.length > 0) commentCache.set(uri, entries);
@@ -236,7 +235,7 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
       lineCache.delete(uri);
       return;
     }
-    const text = await _readText(uri);
+    const text = await readText(uri);
     if (text === undefined) {
       lineCache.delete(uri);
       return;

@@ -67,6 +67,13 @@ export function truncateMessage(message: string, maxLineLength: number): string 
   return message;
 }
 
+function createDeco(bgColor: string, color: string) {
+  return window.createTextEditorDecorationType({
+    after: { margin: "0 0 0 30px", backgroundColor: bgColor, color },
+    rangeBehavior: DecorationRangeBehavior.ClosedOpen,
+  });
+}
+
 export function createDiagnosticLine() {
   const lineDecorators = new Map<DiagnosticSeverity, TextEditorDecorationType>();
   const lineOpts = new Map<string, ILineOptions[]>();
@@ -89,12 +96,6 @@ export function createDiagnosticLine() {
     lineDecorators.clear();
 
     if (!settings.showLine) return;
-
-    const createDeco = (bgColor: string, color: string) =>
-      window.createTextEditorDecorationType({
-        after: { margin: "0 0 0 30px", backgroundColor: bgColor, color },
-        rangeBehavior: DecorationRangeBehavior.ClosedOpen,
-      });
 
     const errorDeco = createDeco(settings.errorLabelBg, settings.errFontColor);
     const warnDeco = createDeco(settings.warnLabelBg, settings.warnFontColor);

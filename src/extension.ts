@@ -24,11 +24,12 @@ export function activate(context: ExtensionContext) {
 
   const better = createBetterComments();
 
-  let onBookmarksChanged: (uri?: string) => void = (_uri) => {
-    void context;
-  };
+  // assigned once the markers tree is created below. It must stay `let`: as a `const` declared
+  // there, the callback passed to createBookmarkManager would reference it before definition.
+  // oxlint-disable-next-line prefer-const
+  let onBookmarksChanged: ((uri?: string) => void) | undefined;
 
-  const bookmarkManager = createBookmarkManager(context, (uri?) => onBookmarksChanged(uri));
+  const bookmarkManager = createBookmarkManager(context, (uri?) => onBookmarksChanged?.(uri));
   context.subscriptions.push({ dispose: () => bookmarkManager.dispose() });
 
   const markersTreeProvider = createMarkersTreeProvider(bookmarkManager.getBookmarks);

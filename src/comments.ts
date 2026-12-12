@@ -20,6 +20,10 @@ import { DEFAULT_EXCLUDE, DEFAULT_TAGS } from "./configurations";
 
 export type { ScanMatch } from "./comment-scanner";
 
+function toRange(p: ScanMatch["range"]): Range {
+  return new Range(p.startLine, p.startCharacter, p.endLine, p.endCharacter);
+}
+
 // Decoration manager for comment tags. Owns one TextEditorDecorationType per configured tag
 // and delegates all parsing to the shared, vscode-independent comment-scanner.
 export function createBetterComments() {
@@ -37,13 +41,10 @@ export function createBetterComments() {
   let perTagOpts: DecorationOptions[][] = [];
   const clearOpts: DecorationOptions[] = [];
 
-  function toRange(p: ScanMatch["range"]): Range {
-    return new Range(p.startLine, p.startCharacter, p.endLine, p.endCharacter);
-  }
-
   function analyzeDocument(doc: TextDocument): void {
     if (!matcher) return;
-    if (isExcluded(doc.uri.path, excludeRes)) {
+    // match workspace-relative paths, as workspace.findFiles does for the same globs
+    if (isExcluded(workspace.asRelativePath(doc.uri, false), excludeRes)) {
       cache.delete(doc.uri.toString());
       return;
     }

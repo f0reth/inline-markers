@@ -78,15 +78,11 @@ export async function runAllBench() {
   const diagOptsMap = new Map(
     fixtureDocs.map((doc) => [
       doc,
-      Array.from(
-        { length: doc.lineCount },
-        (_, i): ILineOptions => ({
-          severity:
-            i % 2 === 0 ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
-          message: `Error #${i}`,
-          range: new vscode.Range(i, 0, i, 0),
-        }),
-      ),
+      Array.from({ length: doc.lineCount }, (_, i): ILineOptions => ({
+        severity: i % 2 === 0 ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning,
+        message: `Error #${i}`,
+        range: new vscode.Range(i, 0, i, 0),
+      })),
     ]),
   );
   const multiFileResult = await measure(
