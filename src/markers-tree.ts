@@ -211,7 +211,8 @@ export function createMarkersTreeProvider(getBookmarks: () => Bookmark[]): Marke
   }
 
   async function _scanFileInto(uri: string, cfg: ScanConfig): Promise<void> {
-    if (isExcluded(Uri.parse(uri).path, cfg.excludeRes)) {
+    // match workspace-relative paths, consistent with the findFiles exclude in _doRefreshAll
+    if (isExcluded(workspace.asRelativePath(Uri.parse(uri), false), cfg.excludeRes)) {
       commentCache.delete(uri);
       return;
     }

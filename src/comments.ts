@@ -43,7 +43,8 @@ export function createBetterComments() {
 
   function analyzeDocument(doc: TextDocument): void {
     if (!matcher) return;
-    if (isExcluded(doc.uri.path, excludeRes)) {
+    // match workspace-relative paths, as workspace.findFiles does for the same globs
+    if (isExcluded(workspace.asRelativePath(doc.uri, false), excludeRes)) {
       cache.delete(doc.uri.toString());
       return;
     }
