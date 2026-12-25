@@ -19,14 +19,15 @@ export async function runMarkersTreeBench() {
   });
 
   // 表示状態にすると初回の全走査が始まり、完了時に onDidChangeTreeData が発火する
-  const firstScan = new Promise<void>((resolve) => {
-    const sub = provider.onDidChangeTreeData(() => {
-      sub.dispose();
-      resolve();
+  const show = () =>
+    new Promise<void>((resolve) => {
+      const sub = provider.onDidChangeTreeData(() => {
+        sub.dispose();
+        resolve();
+      });
+      provider.setVisible(true);
     });
-  });
-  provider.setVisible(true);
-  await firstScan;
+  await show();
 
   const commentsSection = provider
     .getChildren()
@@ -52,6 +53,37 @@ export async function runMarkersTreeBench() {
       () => provider.refreshAll(),
       { iterations: 10, warmup: 2 },
     ),
+  );
+
+  results.push(
+    await measure("markers-tree show after bookmark refresh", () => {
+      provider.setVisible(false);
+      provider.refreshBookmarks();
+      return show();
+    }),
+  );
+  results.push(
+    await measure("markers-tree show after repeated saves of one file", () => {
+      provider.setVisible(false);
+      for (let i = 0; i < 10; i++) provider.refreshComments(listed[0]);
+      return show();
+    }),
+  );
+
+  // Simulate the two halves of a folder move against the generated workspace.
+  const src = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, "src").toString();
+  provider.setVisible(false);
+  provider.removeComment(src);
+  await show();
+  assert.equal(provider.getChildren(commentsSection)[0].kind, "placeholder");
+  provider.setVisible(false);
+  provider.refreshCreated(src);
+  await show();
+  assert.deepStrictEqual(
+    provider
+      .getChildren(commentsSection)
+      .flatMap((n) => (n.kind === "markerFile" ? [n.fileUri] : [])),
+    listed,
   );
 
   // TreeView が展開時に辿るのと同じ getChildren の全走査

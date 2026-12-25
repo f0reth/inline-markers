@@ -98,22 +98,42 @@ export function activate(context: ExtensionContext) {
       scheduleUpdate(true);
     }),
     workspace.onDidChangeTextDocument((e) => void onTextChange(e)),
-    workspace.onDidCloseTextDocument((doc) => forgetDocument(doc.uri)),
+    workspace.onDidCloseTextDocument((doc) => {
+      forgetDocument(doc.uri);
+      if (workspace.getWorkspaceFolder(doc.uri)) {
+        markersTreeProvider.documentClosed(doc.uri.toString());
+      } else {
+        // The workspace watcher cannot invalidate files outside its roots.
+        markersTreeProvider.removeComment(doc.uri.toString());
+      }
+    }),
     workspace.onDidChangeConfiguration((e) => {
-      if (!e.affectsConfiguration("inline-markers")) return;
-      updateSettings();
-      if (e.affectsConfiguration("inline-markers.comments")) {
-        // recreate the tag decorators before scheduleUpdate(true) draws with them: disposing
-        // them afterwards would clear the active editor's tag highlights until the next update
-        better.updateSettingsAndRecreate();
+      const commentsChanged = e.affectsConfiguration("inline-markers.comments");
+      if (e.affectsConfiguration("inline-markers")) {
+        updateSettings();
+        // Recreate the tag decorators before scheduling a redraw.
+        if (commentsChanged) better.updateSettingsAndRecreate();
+        scheduleUpdate(true);
+      }
+      if (
+        commentsChanged ||
+        e.affectsConfiguration("search.exclude") ||
+        e.affectsConfiguration("files.exclude") ||
+        e.affectsConfiguration("files.watcherExclude")
+      ) {
         void markersTreeProvider.refreshAll();
       }
-      scheduleUpdate(true);
     }),
     languages.onDidChangeDiagnostics(() => scheduleDiagnosticsUpdate()),
   );
 
+  const watcher = workspace.createFileSystemWatcher("**/*");
   context.subscriptions.push(
+    watcher,
+    watcher.onDidCreate((uri) => markersTreeProvider.refreshCreated(uri.toString())),
+    watcher.onDidChange((uri) => markersTreeProvider.refreshComments(uri.toString())),
+    watcher.onDidDelete((uri) => markersTreeProvider.removeComment(uri.toString())),
+    workspace.onDidChangeWorkspaceFolders(() => void markersTreeProvider.refreshAll()),
     workspace.onDidSaveTextDocument((doc) => {
       markersTreeProvider.refreshComments(doc.uri.toString());
     }),
@@ -127,7 +147,7 @@ export function activate(context: ExtensionContext) {
       for (const { oldUri, newUri } of e.files) {
         forgetDocument(oldUri);
         markersTreeProvider.removeComment(oldUri.toString());
-        markersTreeProvider.refreshComments(newUri.toString());
+        markersTreeProvider.refreshCreated(newUri.toString());
       }
     }),
     commands.registerCommand("inline-markers.markers.refresh", () => {

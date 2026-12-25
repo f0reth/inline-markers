@@ -383,6 +383,88 @@ suite("markers-tree — lazy loading", () => {
   });
 });
 
+suite("markers-tree — incremental refresh", () => {
+  async function show(provider: Provider) {
+    const done = waitForRefresh(provider);
+    provider.setVisible(true);
+    await done;
+  }
+
+  function files(provider: Provider) {
+    return provider
+      .getChildren(provider.getChildren()[1])
+      .flatMap((item) => (item.kind === "markerFile" ? [item.fileUri] : []));
+  }
+
+  test("hidden bookmark and repeated save events read only affected files", async () => {
+    const reads: string[] = [];
+    const provider = createMarkersTreeProvider({
+      getBookmarks: () => [],
+      getBookmarksForUri: () => [],
+      getScanConfig: readCommentScanConfig,
+      readText: (uri) => {
+        reads.push(uri);
+        return Promise.resolve(uri.endsWith("empty.ts") ? "" : "// TODO: test");
+      },
+    });
+    await show(provider);
+    provider.setVisible(false);
+    provider.refreshComments("file:///a.ts");
+    provider.refreshComments("file:///empty.ts");
+    provider.refreshComments("file:///a.ts");
+    assert.deepStrictEqual(reads, []);
+    await show(provider);
+    assert.deepStrictEqual(reads, ["file:///a.ts", "file:///empty.ts"]);
+    assert.deepStrictEqual(files(provider), ["file:///a.ts"]);
+    reads.length = 0;
+    provider.setVisible(false);
+    provider.refreshBookmarks();
+    await show(provider);
+    assert.deepStrictEqual(reads, []);
+    assert.deepStrictEqual(files(provider), ["file:///a.ts"]);
+    await provider.refreshAll();
+    assert.deepStrictEqual(files(provider), []);
+  });
+
+  test("a newer save during a read wins, including a change to zero matches", async () => {
+    let reads = 0;
+    const provider = createMarkersTreeProvider({
+      getBookmarks: () => [],
+      getBookmarksForUri: () => [],
+      getScanConfig: readCommentScanConfig,
+      readText: () => Promise.resolve(++reads === 1 ? "// TODO: stale" : "no tags"),
+    });
+    await show(provider);
+    const done = waitForRefresh(provider);
+    provider.refreshComments("file:///a.ts");
+    provider.refreshComments("file:///a.ts");
+    await done;
+    assert.strictEqual(reads, 2);
+    assert.deepStrictEqual(files(provider), []);
+  });
+
+  test("folder deletion during a read drops descendants and preserves siblings", async () => {
+    const provider = createMarkersTreeProvider({
+      getBookmarks: () => [],
+      getBookmarksForUri: () => [],
+      getScanConfig: readCommentScanConfig,
+      readText: () => Promise.resolve("// TODO: test"),
+    });
+    await show(provider);
+    const done = waitForRefresh(provider);
+    provider.refreshComments("file:///src/first.ts");
+    provider.refreshComments("file:///src/nested/second.ts");
+    provider.refreshComments("file:///src2/third.ts");
+    provider.removeComment("file:///src");
+    await done;
+    assert.deepStrictEqual(files(provider), ["file:///src2/third.ts"]);
+    provider.setVisible(false);
+    provider.removeComment("file:///src2");
+    await show(provider);
+    assert.deepStrictEqual(files(provider), []);
+  });
+});
+
 suite("markers-tree — API surface", () => {
   test("createMarkersTreeProvider returns the expected API", () => {
     const provider = makeProvider();
