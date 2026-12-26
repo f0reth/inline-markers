@@ -1,4 +1,5 @@
 import * as assert from "node:assert";
+import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 
@@ -287,7 +288,7 @@ suite("markers-tree — binary file skipping", () => {
     provider.setVisible(true);
     await initial;
 
-    // Write a temporary file with PNG magic bytes so workspace.fs.readFile returns binary data.
+    // Write a temporary file with PNG magic bytes so the scan reads binary data.
     const tmpUri = vscode.Uri.file(path.join(os.tmpdir(), "test-binary.bin"));
     // PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A — invalid UTF-8, no valid text comments
     const binaryContent = new Uint8Array([
@@ -308,6 +309,95 @@ suite("markers-tree — binary file skipping", () => {
       assert.ok(!found, "binary file should not appear in the comments section");
     } finally {
       await vscode.workspace.fs.delete(tmpUri);
+    }
+  });
+});
+
+suite("markers-tree — reading files", () => {
+  const text = "// TODO: 日本語";
+  const utf16le = Buffer.from(`\ufeff${text}`, "utf16le");
+  const contents: [name: string, bytes: Uint8Array, label: string | undefined][] = [
+    ["utf8 #1 日本語.ts", Buffer.from(text), "L1: 日本語"],
+    ["utf16le.ts", utf16le, "L1: 日本語"],
+    ["utf16be.ts", Buffer.from(utf16le).swap16(), "L1: 日本語"],
+    // The TODO after the invalid UTF-8 would be listed if the file were decoded leniently.
+    [
+      "binary.bin",
+      Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.from("\n// TODO: hidden")]),
+      undefined,
+    ],
+  ];
+
+  // Scans every file under root plus a missing one, and checks the listed comments.
+  async function checkFiles(root: vscode.Uri) {
+    const provider = makeProvider();
+    const initial = waitForRefresh(provider);
+    provider.setVisible(true);
+    await initial;
+    provider.setVisible(false);
+    const uris = contents.map(([name]) => vscode.Uri.joinPath(root, name).toString());
+    const missing = vscode.Uri.joinPath(root, "missing.ts").toString();
+    for (const uri of [...uris, missing]) provider.refreshComments(uri);
+    const shown = waitForRefresh(provider);
+    provider.setVisible(true);
+    await shown;
+
+    const labels = (uri: string) =>
+      provider
+        .getChildren(createMarkerFileTreeItem(uri, uri, "comments"))
+        .map((item) => item.label);
+    contents.forEach(([name, , label], i) => {
+      assert.deepStrictEqual(labels(uris[i]), label === undefined ? [] : [label], name);
+    });
+    assert.deepStrictEqual(labels(missing), []);
+  }
+
+  test("local files: UTF-8, UTF-16, binary and missing", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "inline-markers-"));
+    try {
+      for (const [name, bytes] of contents) await fs.writeFile(path.join(dir, name), bytes);
+      await checkFiles(vscode.Uri.file(dir));
+    } finally {
+      await fs.rm(dir, { recursive: true });
+    }
+  });
+
+  test("other schemes are read through their file system provider", async () => {
+    const scheme = "inline-markers-test";
+    const files = new Map(contents.map(([name, bytes]) => [`/${name}`, bytes]));
+    const reads: string[] = [];
+    const unsupported = () => {
+      throw vscode.FileSystemError.NoPermissions();
+    };
+    const lookup = (uri: vscode.Uri) => {
+      const bytes = files.get(uri.path);
+      if (!bytes) throw vscode.FileSystemError.FileNotFound(uri);
+      return bytes;
+    };
+    const registration = vscode.workspace.registerFileSystemProvider(scheme, {
+      onDidChangeFile: () => new vscode.Disposable(() => {}),
+      watch: () => new vscode.Disposable(() => {}),
+      stat: (uri) => ({
+        type: vscode.FileType.File,
+        ctime: 0,
+        mtime: 0,
+        size: lookup(uri).length,
+      }),
+      readFile: (uri) => {
+        reads.push(uri.path);
+        return lookup(uri);
+      },
+      readDirectory: unsupported,
+      createDirectory: unsupported,
+      writeFile: unsupported,
+      delete: unsupported,
+      rename: unsupported,
+    });
+    try {
+      await checkFiles(vscode.Uri.from({ scheme, path: "/" }));
+      for (const name of files.keys()) assert.ok(reads.includes(name), name);
+    } finally {
+      registration.dispose();
     }
   });
 });

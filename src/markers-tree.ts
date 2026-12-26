@@ -1,3 +1,6 @@
+import { readFile } from "node:fs";
+import { promisify } from "node:util";
+
 import {
   Event,
   EventEmitter,
@@ -164,9 +167,14 @@ function fileLabel(uri: string): string {
   return Uri.parse(uri).fsPath.split(/[\\/]/).at(-1) ?? uri;
 }
 
+// The callback readFile, promisified: this is the variant whose speed was measured, not fs.promises.
+const readLocalFile = promisify(readFile);
+
 async function readFileText(uri: Uri): Promise<string | undefined> {
   try {
-    const bytes = await workspace.fs.readFile(uri);
+    // Local files bypass workspace.fs and its overhead; other schemes need their provider.
+    const bytes =
+      uri.scheme === "file" ? await readLocalFile(uri.fsPath) : await workspace.fs.readFile(uri);
     if (bytes.length >= 2) {
       if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
       if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
