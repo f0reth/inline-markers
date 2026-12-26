@@ -3,6 +3,7 @@ import * as assert from "node:assert";
 import {
   compileGlobs,
   compileMatcher,
+  detach,
   globToRegExp,
   isExcluded,
   isWordTag,
@@ -10,6 +11,7 @@ import {
   ScanMatch,
 } from "../comment-scanner";
 import { TagConfig } from "../types";
+import { retainedBytes } from "./heap";
 
 const TAGS: TagConfig[] = [
   { tag: "TODO", color: "#FF8C00" },
@@ -470,5 +472,51 @@ suite("comment-scanner — word tag boundaries", () => {
   test("ASCII tags still match when non-ASCII text follows directly", () => {
     assert.deepStrictEqual(messages("TODO", "// TODO修正"), ["修正"]);
     assert.deepStrictEqual(messages("TODO", "// TODOS"), []);
+  });
+});
+
+suite("comment-scanner — memory", () => {
+  test("detach returns an equal string", () => {
+    for (const s of [
+      "",
+      "short",
+      "exactly 13 ch",
+      "a longer message, 要確認 😀",
+      "lone \ud83d surrogate",
+    ]) {
+      assert.strictEqual(detach(s), s);
+    }
+  });
+
+  test("matches do not keep the scanned text alive", async () => {
+    const filler = "const value = 1;\n".repeat(60_000); // about 1 MB
+    const bytes = await retainedBytes(() =>
+      Array.from({ length: 20 }, (_, i) =>
+        scan(
+          `// TODO: a message long enough ${i}\n/**\n * FIXME: another long message ${i}\n */\n${filler}`,
+        ),
+      ),
+    );
+    assert.ok(bytes < 5_000_000, `${bytes} bytes retained`);
+  });
+});
+
+suite("comment-scanner — anyWord", () => {
+  test("finds word tags in any case, and only those", () => {
+    assert.strictEqual(matcher.anyWord.test("// todo: a"), true);
+    assert.strictEqual(matcher.anyWord.test("/*\n * FixMe\n */"), true);
+    assert.strictEqual(matcher.anyWord.test("// ! a\n// ? b"), false);
+  });
+
+  test("never matches without word tags", () => {
+    for (const tags of [[], [{ tag: "!", color: "#fff" }]]) {
+      assert.strictEqual(compileMatcher(tags).anyWord.test("// ! TODO"), false);
+    }
+  });
+
+  test("tags are taken literally", () => {
+    const { anyWord } = compileMatcher([{ tag: "C++", color: "#fff" }]);
+    assert.strictEqual(anyWord.test("// c++ note"), true);
+    assert.strictEqual(anyWord.test("// CCC"), false);
   });
 });

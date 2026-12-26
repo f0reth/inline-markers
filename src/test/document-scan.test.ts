@@ -50,6 +50,29 @@ suite("scanDocument", () => {
     assert.deepStrictEqual(scanDocument(doc, config), first);
   });
 
+  test("reads the text without making VS Code keep a copy of it", async () => {
+    const doc = await open("// TODO: a\r\nlast line // FIXME: b");
+    const ranges: (vscode.Range | undefined)[] = [];
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    const spy = Object.create(doc, {
+      getText: {
+        value: (range?: vscode.Range) => {
+          ranges.push(range);
+          return doc.getText(range);
+        },
+      },
+    }) as vscode.TextDocument;
+    const matches = scanDocument(spy, readCommentScanConfig());
+    // getText() without a range caches the whole text until the next edit
+    assert.strictEqual(ranges.length, 1);
+    assert.ok(ranges[0]);
+    assert.strictEqual(doc.getText(ranges[0]), doc.getText());
+    assert.deepStrictEqual(
+      matches.map((m) => m.message),
+      ["a", "b"],
+    );
+  });
+
   test("a new config or another document with the same text is scanned again", async () => {
     const config = readCommentScanConfig();
     const doc = await open("/*\n * TODO: a\n */");

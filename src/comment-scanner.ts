@@ -22,6 +22,7 @@ export interface ScanMatch {
 export interface Matcher {
   tags: TagConfig[];
   isWord: boolean[]; // per tag: true for word tags (TODO), false for symbol tags (!, ?, *)
+  anyWord: RegExp; // finds any word tag, in a comment or not: a text without one has no word matches
   singleLine: RegExp;
   block: RegExp;
   blockInner: RegExp;
@@ -75,6 +76,8 @@ export function compileMatcher(configuredTags: TagConfig[]): Matcher {
   // an empty tag would match everywhere without consuming any text
   const tags = configuredTags.filter((t) => typeof t?.tag === "string" && t.tag.trim() !== "");
   const isWord = tags.map((t) => isWordTag(t.tag));
+  const words = tags.filter((_, i) => isWord[i]).map((t) => escapeRegExp(t.tag));
+  const anyWord = new RegExp(words.length > 0 ? words.join("|") : "(?!)", "i");
   const singleBranches = tags.map((t) => singleLineBranch(t.tag)).join("|");
   const innerBranches = tags.map((t) => blockInnerBranch(t.tag)).join("|");
 
@@ -97,7 +100,7 @@ export function compileMatcher(configuredTags: TagConfig[]): Matcher {
   // opening delimiter of a block comment; findBlocks looks for the closer
   const block = /(?<=^|[ \t])\/\*\*?/gm;
 
-  return { tags, isWord, singleLine, block, blockInner };
+  return { tags, isWord, anyWord, singleLine, block, blockInner };
 }
 
 function buildLineStarts(text: string): number[] {
@@ -440,6 +443,12 @@ function findBlocks(
   return blocks;
 }
 
+// V8 represents a substring of 13 or more characters as a view that keeps the whole source string
+// alive. Copies s so that keeping it does not keep the text it was cut from.
+export function detach(s: string): string {
+  return s.length < 13 ? s : ` ${s}`.slice(1);
+}
+
 export function scanText(text: string, matcher: Matcher, multiline: boolean): ScanMatch[] {
   const results: ScanMatch[] = [];
   if (matcher.tags.length === 0) return results;
@@ -501,7 +510,7 @@ export function scanText(text: string, matcher: Matcher, multiline: boolean): Sc
 
     results.push({
       tagIndex,
-      message,
+      message: detach(message),
       range: span(lineStarts, m.index, end),
       tagRange: span(lineStarts, tagOffset, messageStart),
     });
@@ -528,7 +537,7 @@ export function scanText(text: string, matcher: Matcher, multiline: boolean): Sc
 
       results.push({
         tagIndex,
-        message,
+        message: detach(message),
         range: span(lineStarts, tagOffset, baseOffset + im.index + im[0].length),
         tagRange: span(lineStarts, tagOffset, tagOffset + tagText.length),
       });

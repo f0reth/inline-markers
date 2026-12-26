@@ -18,10 +18,10 @@ import {
 } from "vscode";
 
 import { CommentScanConfig } from "./comment-config";
-import { compileGlobs, isExcluded, ScanMatch, scanText } from "./comment-scanner";
+import { compileGlobs, detach, isExcluded, ScanMatch, scanText } from "./comment-scanner";
 import { scanDocument } from "./document-scan";
 import { Bookmark } from "./types";
-import { under } from "./uri";
+import { createUnderAny, under } from "./uri";
 
 // A scanned word-tag comment, reduced to what the tree needs (the tag token drives the icon).
 export interface CommentEntry {
@@ -29,6 +29,11 @@ export interface CommentEntry {
   message: string;
   line: number;
 }
+
+// shared by the items: they are immutable
+const WARNING_ICON = new ThemeIcon("warning", new ThemeColor("list.warningForeground"));
+const CHECK_ICON = new ThemeIcon("check-circle");
+const BOOKMARK_ICON = new ThemeIcon("bookmark");
 
 export type SectionTreeItem = TreeItem & {
   readonly kind: "section";
@@ -69,12 +74,13 @@ export function createMarkerFileTreeItem(
     sectionId,
   });
   item.contextValue = sectionId === "bookmarks" ? "bookmarkFile" : "commentFile";
-  item.resourceUri = Uri.parse(uri);
+  const target = Uri.parse(uri);
+  item.resourceUri = target;
   item.iconPath = ThemeIcon.File;
   item.command = {
     command: "vscode.open",
     title: "Open File",
-    arguments: [Uri.parse(uri)],
+    arguments: [target],
   };
   return item;
 }
@@ -92,7 +98,7 @@ export function createBookmarkItemTreeItem(
     bookmark,
   });
   item.contextValue = "bookmarkItem";
-  item.iconPath = new ThemeIcon("bookmark");
+  item.iconPath = BOOKMARK_ICON;
   item.command = {
     command: "inline-markers.bookmark._jump",
     title: "Jump",
@@ -106,25 +112,26 @@ export type CommentItemTreeItem = TreeItem & {
 };
 export function createCommentItemTreeItem(
   entry: CommentEntry,
-  uri: string,
+  uri: string | Uri, // a parsed Uri can be shared by the items of a file
   label: string,
 ): CommentItemTreeItem {
   const item = Object.assign(new TreeItem(label, TreeItemCollapsibleState.None), {
     kind: "commentItem" as const,
   });
   item.contextValue = "commentItem";
+  const start = new Position(entry.line, 0);
   const upper = entry.tag.toUpperCase();
   if (upper.startsWith("FIX") || upper.startsWith("BUG")) {
-    item.iconPath = new ThemeIcon("warning", new ThemeColor("list.warningForeground"));
+    item.iconPath = WARNING_ICON;
   } else {
-    item.iconPath = new ThemeIcon("check-circle");
+    item.iconPath = CHECK_ICON;
   }
   item.command = {
     command: "vscode.open",
     title: "Open",
     arguments: [
-      Uri.parse(uri),
-      { selection: new Range(new Position(entry.line, 0), new Position(entry.line, 0)) },
+      typeof uri === "string" ? Uri.parse(uri) : uri,
+      { selection: new Range(start, start) },
     ],
   };
   return item;
@@ -179,6 +186,9 @@ const statLocalFile = promisify(stat);
 // held in memory at once. Hand-written source stays far below it.
 const MAX_SCAN_BYTES = 5 * 1024 * 1024;
 
+// fatal: invalid UTF-8 (binary, Office files, etc.) throws, and the file is then skipped
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
 async function readFileText(uri: Uri, maxBytes?: number): Promise<string | undefined | null> {
   try {
     if (maxBytes !== undefined) {
@@ -193,8 +203,7 @@ async function readFileText(uri: Uri, maxBytes?: number): Promise<string | undef
       if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
       if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
     }
-    // fatal: true — invalid UTF-8 (binary, Office files, etc.) throws → undefined
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return utf8.decode(bytes);
   } catch {
     return undefined;
   }
@@ -204,7 +213,7 @@ async function readFileText(uri: Uri, maxBytes?: number): Promise<string | undef
 // here, so this assumes the most bytes per UTF-16 unit (3, in UTF-8); the scan after closing
 // checks the actual size.
 function mayExceedScanLimit(doc: TextDocument) {
-  return doc.getText().length * 3 > MAX_SCAN_BYTES;
+  return doc.offsetAt(new Position(doc.lineCount, 0)) * 3 > MAX_SCAN_BYTES;
 }
 
 // max number of files scanned concurrently during a full refresh
@@ -287,15 +296,21 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     }
     const lineMap = new Map<number, string>();
     if (typeof source === "string") {
-      const allLines = source.split(/\r?\n/);
-      for (const { line } of bookmarks) {
-        if (line >= 0 && line < allLines.length) lineMap.set(line, allLines[line].trim());
+      const wanted = new Set(bookmarks.map((b) => b.line));
+      let start = 0;
+      for (let line = 0; lineMap.size < wanted.size; line++) {
+        const end = source.indexOf("\n", start);
+        // trim also drops the \r of a CRLF
+        if (wanted.has(line))
+          lineMap.set(line, detach(source.slice(start, end < 0 ? undefined : end).trim()));
+        if (end < 0) break;
+        start = end + 1;
       }
     } else {
       // Only the bookmarked lines are fetched, not the whole text.
       for (const { line } of bookmarks) {
         if (line >= 0 && line < source.lineCount)
-          lineMap.set(line, source.lineAt(line).text.trim());
+          lineMap.set(line, detach(source.lineAt(line).text.trim()));
       }
     }
     lineCache.set(uri, lineMap);
@@ -334,9 +349,13 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     }
     const matches =
       typeof source === "string"
-        ? scanText(source, cfg.matcher, cfg.multiline)
+        ? cfg.matcher.anyWord.test(source)
+          ? scanText(source, cfg.matcher, cfg.multiline)
+          : []
         : scanDocument(source, cfg);
-    commentCache.set(uri, _toEntries(matches, cfg)); // [] is a scanned file with no tags
+    const entries = _toEntries(matches, cfg);
+    if (entries.length > 0) commentCache.set(uri, entries);
+    else commentCache.delete(uri);
     if (bookmarkUris.delete(uri)) await _loadBookmarkUri(uri, source);
   }
 
@@ -381,24 +400,13 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     pendingBookmarks.clear();
     changes.clear();
     created.clear();
-    for (const root of removed) {
-      for (const uri of tooLarge) {
-        if (under(uri, root)) tooLarge.delete(uri);
-      }
-      // A cached file (including a zero-hit file) cannot have descendants.
-      if (commentCache.delete(root)) {
-        rescanOnClose.delete(root);
-        lineCache.delete(root);
-        continue;
-      }
-      for (const uri of commentCache.keys()) {
-        if (under(uri, root)) {
-          commentCache.delete(uri);
-          rescanOnClose.delete(uri);
+    if (removed.size > 0) {
+      // one pass over the caches however many files were deleted (e.g. by switching branches)
+      const isRemoved = createUnderAny(removed);
+      for (const cache of [tooLarge, rescanOnClose, commentCache, lineCache]) {
+        for (const uri of cache.keys()) {
+          if (isRemoved(uri)) cache.delete(uri);
         }
-      }
-      for (const uri of lineCache.keys()) {
-        if (under(uri, root)) lineCache.delete(uri);
       }
     }
     removed.clear();
@@ -555,10 +563,7 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
   }
 
   function _getCommentFiles(): MarkersTreeNode[] {
-    const uris = [...commentCache]
-      .filter(([, entries]) => entries.length)
-      .map(([uri]) => uri)
-      .toSorted();
+    const uris = [...commentCache.keys()].toSorted();
     if (uris.length === 0) {
       return [createPlaceholderTreeItem("No comments found")];
     }
@@ -567,10 +572,11 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
 
   function _getCommentItems(uri: string): MarkersTreeNode[] {
     const entries = commentCache.get(uri) ?? [];
+    const target = Uri.parse(uri);
     return entries
       .toSorted((a, b) => a.line - b.line)
       .map((entry) =>
-        createCommentItemTreeItem(entry, uri, `L${entry.line + 1}: ${entry.message}`),
+        createCommentItemTreeItem(entry, target, `L${entry.line + 1}: ${entry.message}`),
       );
   }
 

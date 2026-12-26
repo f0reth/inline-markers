@@ -17,6 +17,7 @@ import {
   createSectionTreeItem,
 } from "../markers-tree";
 import { Bookmark } from "../types";
+import { retainedBytes } from "./heap";
 
 type Provider = ReturnType<typeof createMarkersTreeProvider>;
 
@@ -654,6 +655,103 @@ suite("markers-tree — incremental refresh", () => {
     await done;
     assert.strictEqual(reads, 2);
     assert.deepStrictEqual(files(provider), []);
+  });
+
+  test("deleting files and folders together drops exactly their entries", async () => {
+    const uris = ["a.ts", "b.ts", "dir/c.ts", "dir/sub/d.ts", "dir2/e.ts"].map(
+      (name) => `file:///src/${name}`,
+    );
+    const bms = uris.map((uri) => ({ uri, line: 0 }));
+    const provider = createMarkersTreeProvider({
+      getBookmarks: () => bms,
+      getBookmarksForUri: (uri) => bms.filter((b) => b.uri === uri),
+      getScanConfig: readCommentScanConfig,
+      findFiles: () => Promise.resolve(uris.map((uri) => vscode.Uri.parse(uri))),
+      readText: () => Promise.resolve("// TODO: x"),
+    });
+    await show(provider);
+    assert.deepStrictEqual(files(provider), uris);
+    provider.setVisible(false);
+    provider.removeComment("file:///src/a.ts");
+    provider.removeComment("file:///src/dir");
+    await show(provider);
+    assert.deepStrictEqual(files(provider), [uris[1], uris[4]]);
+    assert.deepStrictEqual(
+      uris.map(
+        (uri) => provider.getChildren(createMarkerFileTreeItem(uri, uri, "bookmarks"))[0].label,
+      ),
+      [
+        "L1: (unavailable)",
+        "L1: // TODO: x",
+        "L1: (unavailable)",
+        "L1: (unavailable)",
+        "L1: // TODO: x",
+      ],
+    );
+  });
+
+  test("deleting a scanned file without tags drops its bookmark text", async () => {
+    const uri = "file:///src/plain.ts";
+    const provider = createMarkersTreeProvider({
+      getBookmarks: () => [{ uri, line: 0 }],
+      getBookmarksForUri: () => [{ uri, line: 0 }],
+      getScanConfig: readCommentScanConfig,
+      findFiles: () => Promise.resolve([vscode.Uri.parse(uri)]),
+      readText: () => Promise.resolve("no tags"),
+    });
+    const label = () =>
+      provider.getChildren(createMarkerFileTreeItem(uri, uri, "bookmarks"))[0].label;
+    await show(provider);
+    assert.deepStrictEqual(files(provider), []);
+    assert.strictEqual(label(), "L1: no tags");
+    const done = waitForRefresh(provider);
+    provider.removeComment(uri);
+    await done;
+    assert.strictEqual(label(), "L1: (unavailable)");
+  });
+
+  test("bookmark labels of a closed file: line endings, last line and lines out of range", async () => {
+    const uri = "file:///a.ts";
+    const bms = [4, 0, 2, 1, 3, 1].map((line) => ({ uri, line }));
+    const provider = createMarkersTreeProvider({
+      getBookmarks: () => bms,
+      getBookmarksForUri: () => bms,
+      getScanConfig: readCommentScanConfig,
+      findFiles: () => Promise.resolve([]),
+      readText: () => Promise.resolve("  first \r\n\n third\nlast"),
+    });
+    await show(provider);
+    assert.deepStrictEqual(
+      provider
+        .getChildren(createMarkerFileTreeItem(uri, uri, "bookmarks"))
+        .map((item) => item.label),
+      ["L1: first", "L2: ", "L2: ", "L3: third", "L4: last", "L5: (unavailable)"],
+    );
+  });
+
+  test("the cached comments and bookmark lines do not keep the file texts alive", async function () {
+    this.timeout(20_000);
+    const uris = Array.from({ length: 20 }, (_, i) => `file:///src/file-${i}.ts`);
+    const filler = "const value = 1;\n".repeat(60_000); // about 1 MB
+    const bytesWith = (line: string, bms: Bookmark[]) =>
+      retainedBytes(async () => {
+        const provider = createMarkersTreeProvider({
+          getBookmarks: () => bms,
+          getBookmarksForUri: (uri) => bms.filter((b) => b.uri === uri),
+          getScanConfig: readCommentScanConfig,
+          findFiles: () => Promise.resolve(uris.map((uri) => vscode.Uri.parse(uri))),
+          readText: (uri) => Promise.resolve(`${line} ${uri.path}\n${filler}`),
+        });
+        await show(provider);
+        return provider;
+      });
+    const comments = await bytesWith("// TODO: a message long enough", []);
+    assert.ok(comments < 5_000_000, `${comments} bytes retained by the comments`);
+    const lines = await bytesWith(
+      "const bookmarked = true;",
+      uris.map((uri) => ({ uri, line: 0 })),
+    );
+    assert.ok(lines < 5_000_000, `${lines} bytes retained by the bookmark lines`);
   });
 
   test("folder deletion during a read drops descendants and preserves siblings", async () => {
