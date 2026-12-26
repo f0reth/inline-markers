@@ -74,7 +74,7 @@ async function main() {
   const testFiles = [];
   const testDir = "src/test";
   if (fs.existsSync(testDir)) {
-    const files = fs.readdirSync(testDir);
+    const files = fs.readdirSync(testDir, { recursive: true });
     for (const file of files) {
       if (file.endsWith(".test.ts")) {
         testFiles.push(path.join(testDir, file));
@@ -89,6 +89,7 @@ async function main() {
       format: "cjs",
       platform: "node",
       target: "node24",
+      outbase: testDir,
       outdir: "dist/test",
       external: ["vscode"],
       sourcemap: !production,
