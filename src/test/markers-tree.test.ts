@@ -396,6 +396,91 @@ suite("markers-tree — incremental refresh", () => {
       .flatMap((item) => (item.kind === "markerFile" ? [item.fileUri] : []));
   }
 
+  test("full and incremental scans reuse text for bookmarks and load excluded files separately", async () => {
+    const file = vscode.Uri.parse("file:///source.ts");
+    const uri = file.toString();
+    const excluded = "file:///notes.md";
+    const bookmarks = [
+      { uri, line: 0 },
+      { uri, line: 2 },
+      { uri: excluded, line: 0 },
+    ];
+    const reads: string[] = [];
+    let source = "// TODO: test\r\nother\r\n  last  ";
+    const provider = createMarkersTreeProvider({
+      getBookmarks: () => bookmarks,
+      getBookmarksForUri: (key) => bookmarks.filter((b) => b.uri === key),
+      getScanConfig: readCommentScanConfig,
+      findFiles: () => Promise.resolve([file]),
+      readText: (key) => {
+        reads.push(key);
+        return Promise.resolve(key === uri ? source : "notes");
+      },
+    });
+    const labels = (key: string) =>
+      provider
+        .getChildren(createMarkerFileTreeItem(key, key, "bookmarks"))
+        .map((item) => item.label);
+
+    await show(provider);
+    assert.deepStrictEqual(reads, [uri, excluded]);
+    assert.deepStrictEqual(files(provider), [uri]);
+    assert.deepStrictEqual(labels(uri), ["L1: // TODO: test", "L3: last"]);
+    assert.deepStrictEqual(labels(excluded), ["L1: notes"]);
+
+    reads.length = 0;
+    source = "";
+    await provider.refreshAll();
+    assert.deepStrictEqual(reads, [uri, excluded]);
+    assert.deepStrictEqual(files(provider), []);
+    assert.deepStrictEqual(labels(uri), ["L1: ", "L3: (unavailable)"]);
+
+    reads.length = 0;
+    source = "updated";
+    const done = waitForRefresh(provider);
+    provider.refreshComments(uri);
+    await done;
+    assert.deepStrictEqual(reads, [uri]);
+    assert.deepStrictEqual(labels(uri), ["L1: updated", "L3: (unavailable)"]);
+  });
+
+  test("bookmark labels survive while a full refresh is running and when it fails", async () => {
+    const uri = "file:///source.ts";
+    const bookmarks = [{ uri, line: 0 }];
+    let source = "before";
+    let findFiles = () => Promise.resolve<vscode.Uri[]>([]);
+    const provider = createMarkersTreeProvider({
+      getBookmarks: () => bookmarks,
+      getBookmarksForUri: (key) => bookmarks.filter((b) => b.uri === key),
+      getScanConfig: readCommentScanConfig,
+      findFiles: () => findFiles(),
+      readText: () => Promise.resolve(source),
+    });
+    const labels = () =>
+      provider
+        .getChildren(createMarkerFileTreeItem(uri, uri, "bookmarks"))
+        .map((item) => item.label);
+
+    await show(provider);
+    assert.deepStrictEqual(labels(), ["L1: before"]);
+
+    source = "after";
+    findFiles = () => Promise.reject(new Error("findFiles failed"));
+    await assert.rejects(provider.refreshAll(), /findFiles failed/);
+    assert.deepStrictEqual(labels(), ["L1: before"]);
+
+    let finish: (uris: vscode.Uri[]) => void = () => {};
+    findFiles = () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      });
+    const refreshed = provider.refreshAll();
+    assert.deepStrictEqual(labels(), ["L1: before"]);
+    finish([]);
+    await refreshed;
+    assert.deepStrictEqual(labels(), ["L1: after"]);
+  });
+
   test("hidden bookmark and repeated save events read only affected files", async () => {
     const reads: string[] = [];
     const provider = createMarkersTreeProvider({

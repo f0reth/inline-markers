@@ -151,6 +151,7 @@ export interface MarkersTreeDeps {
   getBookmarksForUri: (uri: string) => readonly Bookmark[];
   // the compiled inline-markers.comments.* config (shared with the comment decorations)
   getScanConfig: () => CommentScanConfig;
+  findFiles?: typeof workspace.findFiles;
   readText?: (uri: string) => Promise<string | undefined>;
 }
 
@@ -239,9 +240,32 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     return entries;
   }
 
+  async function _loadBookmarkUri(uri: string, text?: string): Promise<void> {
+    const bookmarks = getBookmarksForUri(uri);
+    if (bookmarks.length === 0) {
+      lineCache.delete(uri);
+      return;
+    }
+    if (text === undefined) {
+      const open = workspace.textDocuments.find((doc) => doc.uri.toString() === uri);
+      text = open ? open.getText() : await read(uri);
+    }
+    if (text === undefined) {
+      lineCache.delete(uri);
+      return;
+    }
+    const allLines = text.split(/\r?\n/);
+    const lineMap = new Map<number, string>();
+    for (const { line } of bookmarks) {
+      if (line >= 0 && line < allLines.length) lineMap.set(line, allLines[line].trim());
+    }
+    lineCache.set(uri, lineMap);
+  }
+
   async function _scanFileInto(
     uri: string,
     cfg: CommentScanConfig,
+    bookmarkUris: Set<string>,
     open?: TextDocument,
   ): Promise<void> {
     const path = relativePath(uri);
@@ -253,36 +277,12 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     if (open?.isDirty) scannedWhileDirty.add(uri);
     else scannedWhileDirty.delete(uri);
     const text = open && !open.isClosed ? open.getText() : await read(uri);
-    if (text === undefined) commentCache.delete(uri);
-    else commentCache.set(uri, _toEntries(text, cfg)); // [] is a scanned file with no tags
-  }
-
-  async function _loadBookmarkUri(uri: string): Promise<void> {
-    const lines = getBookmarksForUri(uri).map((b) => b.line);
-    if (lines.length === 0) {
-      lineCache.delete(uri);
-      return;
-    }
-    const open = workspace.textDocuments.find((doc) => doc.uri.toString() === uri);
-    const text = open ? open.getText() : await read(uri);
     if (text === undefined) {
-      lineCache.delete(uri);
+      commentCache.delete(uri);
       return;
     }
-    const allLines = text.split(/\r?\n/);
-    const lineMap = new Map<number, string>();
-    for (const line of lines) {
-      if (line >= 0 && line < allLines.length) lineMap.set(line, allLines[line].trim());
-    }
-    lineCache.set(uri, lineMap);
-  }
-
-  async function _reloadAllBookmarks(): Promise<void> {
-    const uris = new Set(getBookmarks().map((b) => b.uri));
-    lineCache.clear();
-    for (const uri of uris) {
-      await _loadBookmarkUri(uri);
-    }
+    commentCache.set(uri, _toEntries(text, cfg)); // [] is a scanned file with no tags
+    if (bookmarkUris.delete(uri)) await _loadBookmarkUri(uri, text);
   }
 
   async function collectCreated(uri: string, files: Set<string>) {
@@ -311,7 +311,15 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     // Snapshot before the first await. Events during I/O belong to the next batch.
     const full = fullScan;
     const reloadBookmarks = full || allBookmarks;
-    const bookmarkUris = [...pendingBookmarks];
+    const bookmarkUris = new Set(
+      reloadBookmarks ? getBookmarks().map((b) => b.uri) : pendingBookmarks,
+    );
+    if (reloadBookmarks) {
+      // Keep the current line text on display until each file is reloaded below.
+      for (const uri of lineCache.keys()) {
+        if (!bookmarkUris.has(uri)) lineCache.delete(uri);
+      }
+    }
     const files = new Set(changes);
     const additions = [...created];
     fullScan = allBookmarks = false;
@@ -349,7 +357,7 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
         excludes = [...cfg.excludeRes, ...search.map(globToRegExp)];
         watcherExcludes = enabledPatterns("files", "watcherExclude").map(globToRegExp);
         unwatched = false;
-        const found = await workspace.findFiles("**/*", excludeGlob);
+        const found = await (deps.findFiles ?? workspace.findFiles)("**/*", excludeGlob);
         commentCache.clear();
         scannedWhileDirty.clear();
         files.clear();
@@ -362,11 +370,11 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
       const uris = [...files];
       for (let i = 0; i < uris.length; i += SCAN_CONCURRENCY) {
         const chunk = uris.slice(i, i + SCAN_CONCURRENCY);
-        await Promise.all(chunk.map((uri) => _scanFileInto(uri, cfg, open.get(uri))));
+        await Promise.all(chunk.map((uri) => _scanFileInto(uri, cfg, bookmarkUris, open.get(uri))));
       }
     }
-    if (reloadBookmarks) await _reloadAllBookmarks();
-    else for (const uri of bookmarkUris) await _loadBookmarkUri(uri);
+    // Only files without scan text (e.g. excluded files) still need a separate read.
+    for (const uri of bookmarkUris) await _loadBookmarkUri(uri);
   }
 
   function pending() {

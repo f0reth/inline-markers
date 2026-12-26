@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 
 import { readCommentScanConfig } from "../../comment-config";
 import { MarkersTreeNode, createMarkersTreeProvider } from "../../markers-tree";
+import { Bookmark } from "../../types";
 import { BenchResult, measure, printResults } from "./stats";
 
 // サイドバーの TODO/FIXME 一覧。esbuild.js --bench が生成するワークスペース
@@ -12,9 +13,10 @@ import { BenchResult, measure, printResults } from "./stats";
 export async function runMarkersTreeBench() {
   assert.ok(vscode.workspace.workspaceFolders?.length, "bench workspace is not opened");
 
+  const bookmarks = new Map<string, Bookmark[]>();
   const provider = createMarkersTreeProvider({
-    getBookmarks: () => [],
-    getBookmarksForUri: () => [],
+    getBookmarks: () => [...bookmarks.values()].flat(),
+    getBookmarksForUri: (uri) => bookmarks.get(uri) ?? [],
     getScanConfig: readCommentScanConfig,
   });
 
@@ -94,6 +96,18 @@ export async function runMarkersTreeBench() {
     await measure(`markers-tree getChildren full tree (${nodeCount} nodes)`, () => {
       walk();
     }),
+  );
+
+  for (const file of sourceFiles.slice(0, 100)) {
+    const uri = file.toString();
+    bookmarks.set(uri, [{ uri, line: 0 }]);
+  }
+  results.push(
+    await measure(
+      `markers-tree refreshAll (${bookmarks.size} bookmarked files)`,
+      () => provider.refreshAll(),
+      { iterations: 10, warmup: 2 },
+    ),
   );
 
   printResults(results, "markers-tree");
