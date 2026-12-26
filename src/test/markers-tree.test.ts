@@ -406,14 +406,17 @@ suite("markers-tree — incremental refresh", () => {
       { uri: excluded, line: 0 },
     ];
     const reads: string[] = [];
+    const targets: vscode.Uri[] = [];
     let source = "// TODO: test\r\nother\r\n  last  ";
     const provider = createMarkersTreeProvider({
       getBookmarks: () => bookmarks,
       getBookmarksForUri: (key) => bookmarks.filter((b) => b.uri === key),
       getScanConfig: readCommentScanConfig,
       findFiles: () => Promise.resolve([file]),
-      readText: (key) => {
+      readText: (target) => {
+        const key = target.toString();
         reads.push(key);
+        targets.push(target);
         return Promise.resolve(key === uri ? source : "notes");
       },
     });
@@ -424,14 +427,18 @@ suite("markers-tree — incremental refresh", () => {
 
     await show(provider);
     assert.deepStrictEqual(reads, [uri, excluded]);
+    // Asserted here, not in readText: a throw during the scan would only surface as a timeout.
+    assert.strictEqual(targets[0], file, "a full scan should pass on the Uri from findFiles");
     assert.deepStrictEqual(files(provider), [uri]);
     assert.deepStrictEqual(labels(uri), ["L1: // TODO: test", "L3: last"]);
     assert.deepStrictEqual(labels(excluded), ["L1: notes"]);
 
     reads.length = 0;
+    targets.length = 0;
     source = "";
     await provider.refreshAll();
     assert.deepStrictEqual(reads, [uri, excluded]);
+    assert.strictEqual(targets[0], file, "a full scan should pass on the Uri from findFiles");
     assert.deepStrictEqual(files(provider), []);
     assert.deepStrictEqual(labels(uri), ["L1: ", "L3: (unavailable)"]);
 
@@ -488,8 +495,8 @@ suite("markers-tree — incremental refresh", () => {
       getBookmarksForUri: () => [],
       getScanConfig: readCommentScanConfig,
       readText: (uri) => {
-        reads.push(uri);
-        return Promise.resolve(uri.endsWith("empty.ts") ? "" : "// TODO: test");
+        reads.push(uri.toString());
+        return Promise.resolve(uri.path.endsWith("empty.ts") ? "" : "// TODO: test");
       },
     });
     await show(provider);

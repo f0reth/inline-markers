@@ -152,7 +152,7 @@ export interface MarkersTreeDeps {
   // the compiled inline-markers.comments.* config (shared with the comment decorations)
   getScanConfig: () => CommentScanConfig;
   findFiles?: typeof workspace.findFiles;
-  readText?: (uri: string) => Promise<string | undefined>;
+  readText?: (uri: Uri) => Promise<string | undefined>;
 }
 
 function _getTreeItem(element: MarkersTreeNode): TreeItem {
@@ -164,9 +164,9 @@ function fileLabel(uri: string): string {
   return Uri.parse(uri).fsPath.split(/[\\/]/).at(-1) ?? uri;
 }
 
-async function readFileText(uri: string): Promise<string | undefined> {
+async function readFileText(uri: Uri): Promise<string | undefined> {
   try {
-    const bytes = await workspace.fs.readFile(Uri.parse(uri));
+    const bytes = await workspace.fs.readFile(uri);
     if (bytes.length >= 2) {
       if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
       if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
@@ -197,8 +197,8 @@ function matchesPath(path: string, patterns: RegExp[]) {
   return false;
 }
 
-function relativePath(uri: string) {
-  return workspace.asRelativePath(Uri.parse(uri), false).replaceAll("\\", "/");
+function relativePath(uri: Uri) {
+  return workspace.asRelativePath(uri, false).replaceAll("\\", "/");
 }
 
 function under(uri: string, root: string) {
@@ -248,7 +248,7 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     }
     if (text === undefined) {
       const open = workspace.textDocuments.find((doc) => doc.uri.toString() === uri);
-      text = open ? open.getText() : await read(uri);
+      text = open ? open.getText() : await read(Uri.parse(uri));
     }
     if (text === undefined) {
       lineCache.delete(uri);
@@ -263,12 +263,13 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
   }
 
   async function _scanFileInto(
-    uri: string,
+    uri: string, // the cache key: target.toString()
+    target: Uri,
     cfg: CommentScanConfig,
     bookmarkUris: Set<string>,
     open?: TextDocument,
   ): Promise<void> {
-    const path = relativePath(uri);
+    const path = relativePath(target);
     if (matchesPath(path, excludes)) {
       commentCache.delete(uri);
       return;
@@ -276,7 +277,7 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     if (matchesPath(path, watcherExcludes)) unwatched = true;
     if (open?.isDirty) scannedWhileDirty.add(uri);
     else scannedWhileDirty.delete(uri);
-    const text = open && !open.isClosed ? open.getText() : await read(uri);
+    const text = open && !open.isClosed ? open.getText() : await read(target);
     if (text === undefined) {
       commentCache.delete(uri);
       return;
@@ -285,9 +286,9 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     if (bookmarkUris.delete(uri)) await _loadBookmarkUri(uri, text);
   }
 
-  async function collectCreated(uri: string, files: Set<string>) {
-    if (matchesPath(relativePath(uri), excludes)) return;
+  async function collectCreated(uri: string, files: Map<string, Uri>) {
     const target = Uri.parse(uri);
+    if (matchesPath(relativePath(target), excludes)) return;
     let type: FileType;
     try {
       ({ type } = await workspace.fs.stat(target));
@@ -301,9 +302,9 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
         new RelativePattern(target, "**/*"),
         excludeGlob,
       );
-      for (const file of descendants) files.add(file.toString());
+      for (const file of descendants) files.set(file.toString(), file);
     } else {
-      files.add(uri);
+      files.set(uri, target);
     }
   }
 
@@ -320,7 +321,7 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
         if (!bookmarkUris.has(uri)) lineCache.delete(uri);
       }
     }
-    const files = new Set(changes);
+    const changed = [...changes];
     const additions = [...created];
     fullScan = allBookmarks = false;
     pendingBookmarks.clear();
@@ -345,8 +346,10 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     }
     removed.clear();
 
-    if (full || files.size || additions.length) {
+    if (full || changed.length || additions.length) {
       const cfg = getScanConfig();
+      // keyed by the cache key; the Uri is passed on so that it is parsed at most once
+      const files = new Map<string, Uri>();
       if (full) {
         const search = [
           ...enabledPatterns("search", "exclude"),
@@ -360,9 +363,9 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
         const found = await (deps.findFiles ?? workspace.findFiles)("**/*", excludeGlob);
         commentCache.clear();
         scannedWhileDirty.clear();
-        files.clear();
-        for (const file of found) files.add(file.toString());
+        for (const file of found) files.set(file.toString(), file);
       } else {
+        for (const uri of changed) files.set(uri, Uri.parse(uri));
         for (const uri of additions) await collectCreated(uri, files);
       }
       // Index open buffers once per batch, including unsaved edits.
@@ -370,7 +373,11 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
       const uris = [...files];
       for (let i = 0; i < uris.length; i += SCAN_CONCURRENCY) {
         const chunk = uris.slice(i, i + SCAN_CONCURRENCY);
-        await Promise.all(chunk.map((uri) => _scanFileInto(uri, cfg, bookmarkUris, open.get(uri))));
+        await Promise.all(
+          chunk.map(([uri, target]) =>
+            _scanFileInto(uri, target, cfg, bookmarkUris, open.get(uri)),
+          ),
+        );
       }
     }
     // Only files without scan text (e.g. excluded files) still need a separate read.
