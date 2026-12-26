@@ -40,7 +40,7 @@ export async function runPipelineBench() {
     getBookmarkedLines: () => bookmarkedLines,
     isGutterEnabled: () => true,
     isDiagLineEnabled: () => true,
-    getActiveEditor: () => vscode.window.activeTextEditor,
+    getEditors: () => vscode.window.visibleTextEditors,
   });
 
   // タグ付きコメントを含む実コード相当の文書。updateAll のコメント解析・描画も実コストで走る。

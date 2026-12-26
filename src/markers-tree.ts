@@ -1,4 +1,4 @@
-import { readFile } from "node:fs";
+import { readFile, stat } from "node:fs";
 import { promisify } from "node:util";
 
 import {
@@ -18,9 +18,10 @@ import {
 } from "vscode";
 
 import { CommentScanConfig } from "./comment-config";
-import { globToRegExp, isExcluded, ScanMatch, scanText } from "./comment-scanner";
+import { compileGlobs, isExcluded, ScanMatch, scanText } from "./comment-scanner";
 import { scanDocument } from "./document-scan";
 import { Bookmark } from "./types";
+import { under } from "./uri";
 
 // A scanned word-tag comment, reduced to what the tree needs (the tag token drives the icon).
 export interface CommentEntry {
@@ -144,6 +145,7 @@ export type MarkersTreeProvider = {
   refreshBookmarks(uri?: string): void;
   refreshComments(uri: string): void;
   refreshCreated(uri: string): void;
+  documentOpened(uri: string): void;
   documentClosed(uri: string): void;
   removeComment(uri: string): void;
   refreshAll(): Promise<void>;
@@ -156,7 +158,8 @@ export interface MarkersTreeDeps {
   // the compiled inline-markers.comments.* config (shared with the comment decorations)
   getScanConfig: () => CommentScanConfig;
   findFiles?: typeof workspace.findFiles;
-  readText?: (uri: Uri) => Promise<string | undefined>;
+  // undefined when the file is unreadable or not text, null when it is larger than maxBytes
+  readText?: (uri: Uri, maxBytes?: number) => Promise<string | undefined | null>;
 }
 
 function _getTreeItem(element: MarkersTreeNode): TreeItem {
@@ -170,9 +173,19 @@ function fileLabel(uri: string): string {
 
 // The callback readFile, promisified: this is the variant whose speed was measured, not fs.promises.
 const readLocalFile = promisify(readFile);
+const statLocalFile = promisify(stat);
 
-async function readFileText(uri: Uri): Promise<string | undefined> {
+// Closed files above this size are not scanned for comments: up to SCAN_CONCURRENCY files are
+// held in memory at once. Hand-written source stays far below it.
+const MAX_SCAN_BYTES = 5 * 1024 * 1024;
+
+async function readFileText(uri: Uri, maxBytes?: number): Promise<string | undefined | null> {
   try {
+    if (maxBytes !== undefined) {
+      const { size } =
+        uri.scheme === "file" ? await statLocalFile(uri.fsPath) : await workspace.fs.stat(uri);
+      if (size > maxBytes) return null;
+    }
     // Local files bypass workspace.fs and its overhead; other schemes need their provider.
     const bytes =
       uri.scheme === "file" ? await readLocalFile(uri.fsPath) : await workspace.fs.readFile(uri);
@@ -187,12 +200,20 @@ async function readFileText(uri: Uri): Promise<string | undefined> {
   }
 }
 
+// Whether the saved file of an open document may exceed MAX_SCAN_BYTES. Its encoding is not known
+// here, so this assumes the most bytes per UTF-16 unit (3, in UTF-8); the scan after closing
+// checks the actual size.
+function mayExceedScanLimit(doc: TextDocument) {
+  return doc.getText().length * 3 > MAX_SCAN_BYTES;
+}
+
 // max number of files scanned concurrently during a full refresh
 const SCAN_CONCURRENCY = 24;
 
 function enabledPatterns(section: string, key: string) {
   const settings = workspace.getConfiguration(section, null).get<Record<string, boolean>>(key, {});
-  return Object.keys(settings).filter((pattern) => settings[pattern]);
+  // one invalid pattern would break the whole scan (they are joined into a single glob)
+  return compileGlobs(Object.keys(settings).filter((pattern) => settings[pattern]));
 }
 
 function matchesPath(path: string, patterns: RegExp[]) {
@@ -208,10 +229,6 @@ function matchesPath(path: string, patterns: RegExp[]) {
 
 function relativePath(uri: Uri) {
   return workspace.asRelativePath(uri, false).replaceAll("\\", "/");
-}
-
-function under(uri: string, root: string) {
-  return uri === root || uri.startsWith(`${root}/`);
 }
 
 export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreeProvider {
@@ -234,7 +251,11 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
   let excludes: RegExp[] = [];
   let watcherExcludes: RegExp[] = [];
   let unwatched = false;
-  const scannedWhileDirty = new Set<string>();
+  // files scanned from an open document whose result may not hold once it is closed: it had
+  // unsaved edits, or the file is too large to be scanned while closed
+  const rescanOnClose = new Set<string>();
+  // closed files skipped because of their size, scanned once they are opened
+  const tooLarge = new Set<string>();
 
   function _toEntries(matches: readonly ScanMatch[], cfg: CommentScanConfig): CommentEntry[] {
     const entries: CommentEntry[] = [];
@@ -258,7 +279,8 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     }
     source ??=
       workspace.textDocuments.find((doc) => doc.uri.toString() === uri) ??
-      (await read(Uri.parse(uri)));
+      (await read(Uri.parse(uri))) ??
+      undefined;
     if (source === undefined) {
       lineCache.delete(uri);
       return;
@@ -292,11 +314,22 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
       return;
     }
     if (matchesPath(path, watcherExcludes)) unwatched = true;
-    if (open?.isDirty) scannedWhileDirty.add(uri);
-    else scannedWhileDirty.delete(uri);
-    const source = open && !open.isClosed ? open : await read(target);
-    if (source === undefined) {
+    rescanOnClose.delete(uri);
+    tooLarge.delete(uri);
+    let source: TextDocument | string | undefined | null;
+    if (open && !open.isClosed) {
+      source = open;
+      if (open.isDirty || mayExceedScanLimit(open)) rescanOnClose.add(uri);
+    } else {
+      source = await read(target, MAX_SCAN_BYTES);
+    }
+    if (source === undefined || source === null) {
       commentCache.delete(uri);
+      if (source === null) {
+        tooLarge.add(uri);
+        // opened during the read, before documentOpened could know about it
+        if (workspace.textDocuments.some((doc) => doc.uri.toString() === uri)) changes.add(uri);
+      }
       return;
     }
     const matches =
@@ -349,16 +382,19 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     changes.clear();
     created.clear();
     for (const root of removed) {
+      for (const uri of tooLarge) {
+        if (under(uri, root)) tooLarge.delete(uri);
+      }
       // A cached file (including a zero-hit file) cannot have descendants.
       if (commentCache.delete(root)) {
-        scannedWhileDirty.delete(root);
+        rescanOnClose.delete(root);
         lineCache.delete(root);
         continue;
       }
       for (const uri of commentCache.keys()) {
         if (under(uri, root)) {
           commentCache.delete(uri);
-          scannedWhileDirty.delete(uri);
+          rescanOnClose.delete(uri);
         }
       }
       for (const uri of lineCache.keys()) {
@@ -372,18 +408,17 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
       // keyed by the cache key; the Uri is passed on so that it is parsed at most once
       const files = new Map<string, Uri>();
       if (full) {
-        const search = [
-          ...enabledPatterns("search", "exclude"),
-          ...enabledPatterns("files", "exclude"),
-        ];
-        const globs = [...cfg.excludeGlobs, ...search];
+        const search = enabledPatterns("search", "exclude");
+        const hidden = enabledPatterns("files", "exclude");
+        const globs = [...cfg.excludeGlobs, ...search.valid, ...hidden.valid];
         excludeGlob = globs.length ? `{${globs.join(",")}}` : undefined;
-        excludes = [...cfg.excludeRes, ...search.map(globToRegExp)];
-        watcherExcludes = enabledPatterns("files", "watcherExclude").map(globToRegExp);
+        excludes = [...cfg.excludeRes, ...search.res, ...hidden.res];
+        watcherExcludes = enabledPatterns("files", "watcherExclude").res;
         unwatched = false;
         const found = await (deps.findFiles ?? workspace.findFiles)("**/*", excludeGlob);
         commentCache.clear();
-        scannedWhileDirty.clear();
+        rescanOnClose.clear();
+        tooLarge.clear();
         for (const file of found) files.set(file.toString(), file);
       } else {
         for (const uri of changed) files.set(uri, Uri.parse(uri));
@@ -461,6 +496,14 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     changes.add(uri);
     if (getBookmarksForUri(uri).length) pendingBookmarks.add(uri);
     void flush();
+  }
+
+  function documentOpened(uri: string): void {
+    if (tooLarge.delete(uri)) refreshComments(uri);
+  }
+
+  function documentClosed(uri: string): void {
+    if (rescanOnClose.delete(uri)) refreshComments(uri);
   }
 
   function refreshCreated(uri: string): void {
@@ -560,9 +603,8 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     refreshBookmarks,
     refreshComments,
     refreshCreated,
-    documentClosed(uri) {
-      if (scannedWhileDirty.delete(uri)) refreshComments(uri);
-    },
+    documentOpened,
+    documentClosed,
     removeComment,
     refreshAll,
   };

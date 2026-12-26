@@ -14,7 +14,10 @@ function makeEvent(document: vscode.TextDocument, changes: Change[]) {
   return { document, contentChanges: changes } as unknown as vscode.TextDocumentChangeEvent;
 }
 
-function makeHarness(activeDocument: vscode.TextDocument | undefined) {
+function makeHarness(
+  activeDocument: vscode.TextDocument | undefined,
+  splitDocument?: vscode.TextDocument,
+) {
   const calls = { showLine: 0, schedule: 0, shift: [] as string[] };
   // the handler only reads editor.document
   const activeEditor = activeDocument
@@ -37,6 +40,11 @@ function makeHarness(activeDocument: vscode.TextDocument | undefined) {
       calls.schedule++;
     },
     getActiveEditor: () => activeEditor,
+    getEditors: () => [
+      ...(activeEditor ? [activeEditor] : []),
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+      ...(splitDocument ? [{ document: splitDocument } as unknown as vscode.TextEditor] : []),
+    ],
   });
   return { calls, handler };
 }
@@ -87,6 +95,13 @@ suite("createTextChangeHandler", () => {
     assert.strictEqual(calls.showLine, 0);
     assert.strictEqual(calls.schedule, 0);
     assert.deepStrictEqual(calls.shift, [otherDoc.uri.toString()]);
+  });
+
+  test("a change in a visible inactive document schedules without the immediate re-show", async () => {
+    const { calls, handler } = makeHarness(doc, otherDoc);
+    await handler(makeEvent(otherDoc, [singleLine(0, "x")]));
+    assert.strictEqual(calls.showLine, 0);
+    assert.strictEqual(calls.schedule, 1);
   });
 
   test("with no active editor only bookmarks are shifted", async () => {

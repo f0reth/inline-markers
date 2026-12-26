@@ -1,6 +1,7 @@
 import * as assert from "node:assert";
 
 import {
+  compileGlobs,
   compileMatcher,
   globToRegExp,
   isExcluded,
@@ -263,5 +264,211 @@ suite("comment-scanner — isExcluded", () => {
 
   test("empty glob list excludes nothing", () => {
     assert.strictEqual(isExcluded("/p/a.md", []), false);
+  });
+});
+
+suite("comment-scanner — empty tags", () => {
+  test("no usable tag → no matches, and the scan ends", () => {
+    for (const tags of [[], [{ tag: "", color: "#fff" }], [{ tag: " ", color: "#fff" }]]) {
+      assert.deepStrictEqual(scanText("/*\ntext\n*/\n// x", compileMatcher(tags), true), []);
+    }
+  });
+
+  test("empty tags are dropped and the others keep working", () => {
+    const custom = compileMatcher([{ tag: "", color: "#fff" }, TAGS[0]]);
+    const r = scanText("/*\n * TODO: x\n */", custom, true);
+    assert.deepStrictEqual(
+      r.map((x) => custom.tags[x.tagIndex].tag),
+      ["TODO"],
+    );
+  });
+});
+
+suite("comment-scanner — string literals", () => {
+  const messages = (text: string) => scan(text).map((x) => x.message);
+
+  test("tags inside a string closed on the same line are ignored", () => {
+    assert.deepStrictEqual(messages('const m = "// TODO: example";'), []);
+    assert.deepStrictEqual(messages("const m = '# TODO: example';"), []);
+    assert.deepStrictEqual(messages("const m = `/* TODO: example */`;"), []);
+    assert.deepStrictEqual(messages("m = r'# TODO: example'"), []);
+    assert.deepStrictEqual(messages('const m = "a \\" // TODO: example";'), []);
+  });
+
+  test("a comment after a string is detected", () => {
+    assert.deepStrictEqual(messages('const m = "a"; // TODO: real'), ["real"]);
+    assert.deepStrictEqual(messages('const m = "// TODO: no"; // FIXME: real'), ["real"]);
+    assert.deepStrictEqual(messages('const m = "a \\\\"; // TODO: say "x"'), ['say "x"']);
+  });
+
+  test("apostrophes and unclosed quotes do not hide a comment", () => {
+    assert.deepStrictEqual(messages("<p>don't</p> <!-- TODO: isn't -->"), ["isn't"]);
+    assert.deepStrictEqual(messages("fn f(x: &'a str) { // TODO: don't"), ["don't"]);
+    assert.deepStrictEqual(messages('" // TODO: real'), ["real"]);
+  });
+
+  test("block delimiters inside strings do not form a block comment", () => {
+    assert.deepStrictEqual(messages('const s = " /* TODO: fake";\nconst t = " */";'), []);
+    assert.deepStrictEqual(messages('const s = " /* ";\n// TODO: a\nTODO: b\nconst t = " */";'), [
+      "a",
+    ]);
+    // a real block after the string is still found, on the same line or below
+    assert.deepStrictEqual(messages('f(" /* "); /*\n * TODO: real\n */'), ["real"]);
+    assert.deepStrictEqual(messages('f(" /* ");\n/*\n * TODO: real\n */'), ["real"]);
+  });
+
+  test("quotes in a regex literal do not hide a comment", () => {
+    assert.deepStrictEqual(messages('const re = /"/g; // TODO: replace "x"'), ['replace "x"']);
+    assert.deepStrictEqual(messages("s.split(/[/']/); // TODO: the 'x'"), ["the 'x'"]);
+    assert.deepStrictEqual(messages('return /\\/"/; // TODO: say "x"'), ['say "x"']);
+    assert.deepStrictEqual(messages('x => /"/.test(x) // TODO: say "x"'), ['say "x"']);
+  });
+
+  test("slashes that are not regex literals do not reveal a string", () => {
+    assert.deepStrictEqual(messages('a = b / c + "/ # TODO: no"'), []);
+    assert.deepStrictEqual(messages('<b></b> "</b> # TODO: no"'), []);
+    assert.deepStrictEqual(messages('cp src/* "# TODO: no"'), []);
+  });
+
+  test("quotes in a preceding block comment do not hide a comment", () => {
+    assert.deepStrictEqual(messages('/* 5" */ f(); // TODO: say "x"'), ['say "x"']);
+    assert.deepStrictEqual(messages('/*\n 5" */ f(); // TODO: say "x"'), ['say "x"']);
+    assert.deepStrictEqual(messages('/* TODO: 5" */ f(); // TODO: "b"'), ['5"', '"b"']);
+    // strings quoted inside a comment are still strings
+    assert.deepStrictEqual(messages('/**\n * e.g. "// TODO: no"\n */'), []);
+  });
+
+  test("comments in template literal expressions are detected", () => {
+    assert.deepStrictEqual(messages("const a = `val: ${ /* TODO: real */ x }`;"), ["real"]);
+    assert.deepStrictEqual(messages("`${ /* TODO: a */ x } # TODO: no ${ /* FIXME: b */ y }`"), [
+      "a",
+      "b",
+    ]);
+    assert.deepStrictEqual(messages("`${ `${ /* TODO: a */ x } # TODO: no` } # TODO: no`"), ["a"]);
+    assert.deepStrictEqual(messages("`${ { a: {} } } # TODO: no`; // FIXME: b"), ["b"]);
+  });
+
+  test("the text and the strings of a template literal are still strings", () => {
+    assert.deepStrictEqual(messages("`${x} // TODO: no`"), []);
+    assert.deepStrictEqual(messages("`\\${ /* TODO: no */ }`"), []);
+    assert.deepStrictEqual(messages("`${ f('/* TODO: no */') }`"), []);
+    assert.deepStrictEqual(messages("`${ '}' } # TODO: no`"), []);
+    assert.deepStrictEqual(messages("`${ s.replace(/[`}]/g, '') } # TODO: no`"), []);
+    assert.deepStrictEqual(messages("`${ /* ` } */ x } # TODO: no`"), []);
+  });
+
+  test("quotes in an HTML comment do not hide a following comment", () => {
+    assert.deepStrictEqual(messages('<!-- TODO: use " --> <p></p> <!-- FIXME: "ok" -->'), [
+      'use "',
+      '"ok"',
+    ]);
+    assert.deepStrictEqual(messages('<!--\n 5" --> <p></p> <!-- FIXME: "ok" -->'), ['"ok"']);
+    // strings containing HTML comment delimiters are still strings
+    assert.deepStrictEqual(messages('const s = "<!-- --> # TODO: no";'), []);
+    assert.deepStrictEqual(messages('const s = "--> # TODO: no";'), []);
+  });
+
+  test("an empty block comment does not extend to the next closer", () => {
+    assert.deepStrictEqual(messages("/**/\nTODO: code\n/* x */"), []);
+  });
+});
+
+suite("comment-scanner — comment boundaries", () => {
+  for (const [name, eol] of [
+    ["LF", "\n"],
+    ["CRLF", "\r\n"],
+  ]) {
+    test(`a tag without text does not swallow the next line (${name})`, () => {
+      const r = scan(["/**", " * TODO:", " * FIXME: fix", " */"].join(eol));
+      assert.deepStrictEqual(
+        r.map((x) => [x.tagIndex, x.message, x.range.startLine, x.range.endLine]),
+        [
+          [0, "TODO:", 1, 1],
+          [1, "fix", 2, 2],
+        ],
+      );
+    });
+
+    test(`! at end of line is matched (${name})`, () => {
+      assert.strictEqual(scan(`// !${eol}next`).length, 1);
+    });
+  }
+
+  test("JSDoc decoration stars are not * tags", () => {
+    assert.deepStrictEqual(scan("/**\n * regular\n *\n * more\n **/"), []);
+    assert.deepStrictEqual(scan("/** regular */"), []);
+    assert.deepStrictEqual(scan("/** regular\n * more\n */"), []);
+    assert.strictEqual(scan("/** * note */")[0].message, "note");
+  });
+
+  test("multiline=false ignores the opening line of a multi-line block only", () => {
+    assert.strictEqual(scan("/* TODO: fix\n */", false).length, 0);
+    assert.strictEqual(scan("/* TODO: fix */", false).length, 1);
+  });
+
+  test("multiline=false ignores comments nested in a multi-line block", () => {
+    const messages = (text: string) => scan(text, false).map((x) => x.message);
+    assert.deepStrictEqual(messages("/*\n * // TODO: example\n */"), []);
+    assert.deepStrictEqual(messages("/* # TODO: a\n # TODO: b\n # TODO: c */ // FIXME: d"), ["d"]);
+    assert.deepStrictEqual(messages("/* // TODO: a */"), ["a"]);
+    // a delimiter in a line comment does not open a block
+    assert.deepStrictEqual(messages("// matches /* only\n// TODO: a\n/* b */"), ["a"]);
+  });
+
+  test("message and range stop at the comment's closer", () => {
+    const [block] = scan("/* TODO: fix */ const y = 1;");
+    assert.strictEqual(block.message, "fix");
+    assert.strictEqual(block.range.endCharacter, 15);
+    const [html] = scan("<!-- TODO: fix --><b>");
+    assert.strictEqual(html.message, "fix");
+    assert.strictEqual(html.range.endCharacter, 18);
+    assert.strictEqual(scan("<!-- TODO-->")[0].message, "TODO");
+  });
+
+  test("a comment following a closed block on the same line is detected", () => {
+    assert.deepStrictEqual(
+      scan("/* TODO: a */ f(); // FIXME: b").map((x) => x.message),
+      ["a", "b"],
+    );
+  });
+});
+
+suite("comment-scanner — compileGlobs", () => {
+  test("invalid patterns are set aside and the others compiled", () => {
+    const { res, valid, invalid } = compileGlobs(["src/{foo", "**/*.md", null]);
+    assert.deepStrictEqual(valid, ["**/*.md"]);
+    assert.deepStrictEqual(invalid, ["src/{foo", "null"]);
+    assert.strictEqual(isExcluded("a.md", res), true);
+  });
+});
+
+suite("comment-scanner — word tag boundaries", () => {
+  const messages = (tag: string, text: string) =>
+    scanText(text, compileMatcher([{ tag, color: "#fff" }]), true).map((x) => x.message);
+
+  test("tags ending in a symbol need a delimiter after them", () => {
+    assert.deepStrictEqual(messages("C++", "// C++ note"), ["note"]);
+    assert.deepStrictEqual(messages("TODO!", "// TODO!: fix"), ["fix"]);
+    assert.deepStrictEqual(messages("TODO!", "/*\n * TODO!\n */"), ["TODO!"]);
+    assert.deepStrictEqual(messages("C++", "// C++17"), []);
+  });
+
+  test("tags ending in their own delimiter match with or without a space", () => {
+    assert.deepStrictEqual(messages("TODO:", "// TODO: a\n// TODO:b"), ["a", "b"]);
+  });
+
+  test("non-ASCII tags are word tags delimited by a space or colon", () => {
+    assert.strictEqual(isWordTag("要確認"), true);
+    assert.deepStrictEqual(messages("要確認", "// 要確認: a\n// 要確認：b\n// 要確認 c"), [
+      "a",
+      "b",
+      "c",
+    ]);
+    assert.deepStrictEqual(messages("確認", "// 確認する"), []);
+  });
+
+  test("ASCII tags still match when non-ASCII text follows directly", () => {
+    assert.deepStrictEqual(messages("TODO", "// TODO修正"), ["修正"]);
+    assert.deepStrictEqual(messages("TODO", "// TODOS"), []);
   });
 });

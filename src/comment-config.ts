@@ -1,6 +1,6 @@
-import { workspace } from "vscode";
+import { window, workspace } from "vscode";
 
-import { compileMatcher, globToRegExp, Matcher } from "./comment-scanner";
+import { compileGlobs, compileMatcher, Matcher } from "./comment-scanner";
 import { DEFAULT_EXCLUDE, DEFAULT_TAGS } from "./configurations";
 
 // `inline-markers.comments.*`, compiled once into what the decorations and the markers tree
@@ -15,11 +15,17 @@ export interface CommentScanConfig {
 
 export function readCommentScanConfig(): CommentScanConfig {
   const config = workspace.getConfiguration("inline-markers.comments");
-  const excludeGlobs = config.get("exclude", DEFAULT_EXCLUDE);
+  // an invalid pattern must not stop the extension: report it and go on with the others
+  const exclude = compileGlobs(config.get("exclude", DEFAULT_EXCLUDE));
+  if (exclude.invalid.length > 0) {
+    void window.showWarningMessage(
+      `Inline Markers: ignored invalid patterns in inline-markers.comments.exclude: ${exclude.invalid.join(", ")}`,
+    );
+  }
   return {
     matcher: compileMatcher(config.get("tags", DEFAULT_TAGS)),
     multiline: config.get("multilineComments", true),
-    excludeRes: excludeGlobs.map(globToRegExp),
-    excludeGlobs,
+    excludeRes: exclude.res,
+    excludeGlobs: exclude.valid,
   };
 }

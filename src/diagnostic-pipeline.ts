@@ -14,7 +14,8 @@ export interface PipelineDeps {
   getBookmarkedLines: (uri: Uri) => Set<number>;
   isGutterEnabled: () => boolean;
   isDiagLineEnabled: () => boolean;
-  getActiveEditor: () => TextEditor | undefined;
+  // the editors to keep up to date (every visible one, split editors included)
+  getEditors: () => readonly TextEditor[];
 }
 
 // 振り分け対象の診断。severity / startLine で splitDiagnostics が振り分け、
@@ -31,14 +32,12 @@ const looseUriKey = (uri: Uri) => uri.with({ path: uri.path.toLowerCase() }).toS
 // extension.ts の診断更新パイプライン（ガター + インライン行 + コメント）をまとめたファクトリ。
 // 振り分けの中核は純粋関数 splitDiagnostics に委譲し、ここは VS Code API への配線に徹する。
 // 状態（2 つのデバウンサ）はクロージャに閉じ込め、
-// 外部依存（gutters / diagLine / better / ブックマーク / enabled フラグ / アクティブエディタ）は注入する。
+// 外部依存（gutters / diagLine / better / ブックマーク / enabled フラグ / 対象エディタ）は注入する。
 export function createDiagnosticPipeline(deps: PipelineDeps) {
   const { gutters, diagLine, better, getBookmarkedLines } = deps;
   const setDecorations = createDecorationSetter();
 
-  function updateDiagnosticsOnly(editor: TextEditor | undefined) {
-    if (!editor) return;
-
+  function updateDiagnosticsOnly(editor: TextEditor) {
     const diagLineEnabled = deps.isDiagLineEnabled();
     const gutterEnabled = deps.isGutterEnabled();
 
@@ -78,34 +77,37 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
     }
   }
 
-  function updateAll(editor: TextEditor | undefined) {
-    if (!editor) return;
+  function updateAll(editor: TextEditor) {
     updateDiagnosticsOnly(editor);
     better.analyzeDocument(editor.document);
     better.showForEditor(editor);
   }
 
-  const updateDebouncer = createDebouncer(() => updateAll(deps.getActiveEditor()), 200);
-  const diagDebouncer = createDebouncer(() => updateDiagnosticsOnly(deps.getActiveEditor()), 200);
+  function updateEditors() {
+    for (const editor of deps.getEditors()) updateAll(editor);
+  }
+
+  const updateDebouncer = createDebouncer(updateEditors, 200);
+  const diagDebouncer = createDebouncer(() => {
+    for (const editor of deps.getEditors()) updateDiagnosticsOnly(editor);
+  }, 200);
 
   const scheduleUpdate = (immediate = false) => {
     if (immediate) {
       updateDebouncer.cancel();
-      updateAll(deps.getActiveEditor());
+      updateEditors();
       return;
     }
     updateDebouncer.schedule();
   };
 
-  // changedUris: the documents whose diagnostics changed. Only the active one is drawn, and
-  // switching editors runs a full update, so changes to other documents are ignored.
+  // changedUris: the documents whose diagnostics changed. Only visible ones are drawn, and
+  // showing another document runs a full update, so changes to other documents are ignored.
   const scheduleDiagnosticsUpdate = (changedUris: readonly Uri[]) => {
-    const active = deps.getActiveEditor();
-    if (!active) return;
     // getDiagnostics() ignores path case on case-insensitive file systems; matching loosely
     // costs at most one redundant update, whereas a strict match could miss one
-    const key = looseUriKey(active.document.uri);
-    if (changedUris.some((uri) => looseUriKey(uri) === key)) diagDebouncer.schedule();
+    const shown = new Set(deps.getEditors().map((e) => looseUriKey(e.document.uri)));
+    if (changedUris.some((uri) => shown.has(looseUriKey(uri)))) diagDebouncer.schedule();
   };
 
   function dispose() {

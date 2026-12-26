@@ -8,6 +8,8 @@ export interface TextChangeDeps {
   bookmarkManager: Pick<ReturnType<typeof createBookmarkManager>, "shiftBookmarks">;
   scheduleUpdate: () => void;
   getActiveEditor: () => TextEditor | undefined;
+  // the editors scheduleUpdate redraws
+  getEditors: () => readonly TextEditor[];
 }
 
 // onDidChangeTextDocument handler. It runs on every keystroke, so it only does cheap work and
@@ -24,8 +26,8 @@ export function createTextChangeHandler(deps: TextChangeDeps) {
       ) {
         deps.diagLine.showForEditor(editor);
       }
-      deps.scheduleUpdate();
     }
+    if (deps.getEditors().some((shown) => shown.document === e.document)) deps.scheduleUpdate();
     return deps.bookmarkManager.shiftBookmarks(e.document.uri.toString(), e);
   };
 }

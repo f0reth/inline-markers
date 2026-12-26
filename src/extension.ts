@@ -15,14 +15,20 @@ import { Bookmark } from "./types";
 
 export let activationDuration = -1;
 
+// The editors kept up to date: every visible one. Visible output panels are left out unless
+// focused, as a log being written would keep postponing the debounced update of the others.
+function getEditors() {
+  return window.visibleTextEditors.filter(
+    (e) => e === window.activeTextEditor || e.document.uri.scheme !== "output",
+  );
+}
+
 export function activate(context: ExtensionContext) {
   const _activateStart = performance.now();
   const gutters = createGutterDecorators(context);
   const diagLine = createDiagnosticLine();
   const better = createBetterComments();
-  const bookmarkManager = createBookmarkManager(context, {
-    getActiveEditor: () => window.activeTextEditor,
-  });
+  const bookmarkManager = createBookmarkManager(context, { getEditors });
 
   const markersTreeProvider = createMarkersTreeProvider({
     getBookmarks: bookmarkManager.getBookmarks,
@@ -61,16 +67,17 @@ export function activate(context: ExtensionContext) {
     getBookmarkedLines: (uri) => bookmarkManager.getBookmarkedLines(uri),
     isGutterEnabled: () => gutterEnabled,
     isDiagLineEnabled: () => diagLineEnabled,
-    getActiveEditor: () => window.activeTextEditor,
+    getEditors,
   });
   context.subscriptions.push(gutters, diagLine, bookmarkManager, pipeline, better);
-  const { updateDiagnosticsOnly, scheduleUpdate, scheduleDiagnosticsUpdate } = pipeline;
+  const { updateDiagnosticsOnly, updateAll, scheduleUpdate, scheduleDiagnosticsUpdate } = pipeline;
 
   const onTextChange = createTextChangeHandler({
     diagLine,
     bookmarkManager,
     scheduleUpdate: () => scheduleUpdate(),
     getActiveEditor: () => window.activeTextEditor,
+    getEditors,
   });
 
   // drops the per-document caches of a closed, deleted or renamed-away document
@@ -84,20 +91,30 @@ export function activate(context: ExtensionContext) {
       markersTreeProvider.refreshBookmarks(uri);
 
       // ブックマーク行の診断ガターアイコン抑制を即時に再計算する。
-      // uri 指定なし（全削除）はすべてのファイルが対象なのでアクティブエディタを常に更新する。
-      const active = window.activeTextEditor;
-      if (active && (uri === undefined || uri === active.document.uri.toString())) {
-        updateDiagnosticsOnly(active);
+      // uri 指定なし（全削除）はすべてのファイルが対象なので表示中のエディタをすべて更新する。
+      for (const editor of getEditors()) {
+        if (uri === undefined || uri === editor.document.uri.toString())
+          updateDiagnosticsOnly(editor);
       }
     }),
   );
 
+  function redrawEditors() {
+    for (const editor of getEditors()) bookmarkManager.updateDecorations(editor);
+    scheduleUpdate(true);
+  }
+
   context.subscriptions.push(
     window.onDidChangeActiveTextEditor((editor) => {
+      if (!editor) return;
       bookmarkManager.updateDecorations(editor);
-      scheduleUpdate(true);
+      updateAll(editor);
     }),
+    window.onDidChangeVisibleTextEditors(redrawEditors),
     workspace.onDidChangeTextDocument((e) => void onTextChange(e)),
+    workspace.onDidOpenTextDocument((doc) => {
+      markersTreeProvider.documentOpened(doc.uri.toString());
+    }),
     workspace.onDidCloseTextDocument((doc) => {
       forgetDocument(doc.uri);
       if (workspace.getWorkspaceFolder(doc.uri)) {
@@ -135,7 +152,11 @@ export function activate(context: ExtensionContext) {
     watcher.onDidDelete((uri) => markersTreeProvider.removeComment(uri.toString())),
     workspace.onDidChangeWorkspaceFolders(() => void markersTreeProvider.refreshAll()),
     workspace.onDidSaveTextDocument((doc) => {
-      markersTreeProvider.refreshComments(doc.uri.toString());
+      const uri = doc.uri.toString();
+      if (workspace.getWorkspaceFolder(doc.uri)) markersTreeProvider.refreshComments(uri);
+      // files outside the workspace are not listed under Comments, but may have bookmarks
+      else if (bookmarkManager.getBookmarksForUri(uri).length > 0)
+        markersTreeProvider.refreshBookmarks(uri);
     }),
     workspace.onDidDeleteFiles((e) => {
       for (const file of e.files) {
@@ -146,8 +167,10 @@ export function activate(context: ExtensionContext) {
     workspace.onDidRenameFiles((e) => {
       for (const { oldUri, newUri } of e.files) {
         forgetDocument(oldUri);
+        void bookmarkManager.renameUri(oldUri.toString(), newUri.toString());
         markersTreeProvider.removeComment(oldUri.toString());
-        markersTreeProvider.refreshCreated(newUri.toString());
+        if (workspace.getWorkspaceFolder(newUri))
+          markersTreeProvider.refreshCreated(newUri.toString());
       }
     }),
     commands.registerCommand("inline-markers.markers.refresh", () => {
@@ -175,7 +198,9 @@ export function activate(context: ExtensionContext) {
     }),
     commands.registerCommand(
       "inline-markers.bookmark.deleteItem",
-      async (item: BookmarkItemTreeItem) => {
+      async (item?: BookmarkItemTreeItem) => {
+        // no item when run from a keybinding or another extension
+        if (item?.kind !== "bookmarkItem") return;
         await bookmarkManager.deleteBookmark(item.bookmark);
       },
     ),
@@ -195,7 +220,8 @@ export function activate(context: ExtensionContext) {
     }),
   );
 
-  scheduleUpdate(true);
+  // no editor change event fires for the editors that are already visible
+  redrawEditors();
   activationDuration = performance.now() - _activateStart;
   return { activationDuration };
 }

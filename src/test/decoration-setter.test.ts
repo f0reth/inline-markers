@@ -155,7 +155,7 @@ suite("Redraw suppression in the renderers", () => {
     const diagLine = createDiagnosticLine();
     const better = createBetterComments();
     const gutter = makeType();
-    const state: { active: vscode.TextEditor | undefined } = { active: recorder.editor };
+    const state = { editors: [recorder.editor] };
     const pipeline = createDiagnosticPipeline({
       gutters: {
         bySeverity: new Map([[vscode.DiagnosticSeverity.Error, gutter]]),
@@ -166,7 +166,7 @@ suite("Redraw suppression in the renderers", () => {
       getBookmarkedLines: () => new Set<number>(),
       isGutterEnabled: () => true,
       isDiagLineEnabled: () => false,
-      getActiveEditor: () => state.active,
+      getEditors: () => state.editors,
     });
     // resolves after the 200 ms debounce has had time to fire
     const settle = () => new Promise((resolve) => setTimeout(resolve, 350));
@@ -183,7 +183,7 @@ suite("Redraw suppression in the renderers", () => {
     return { ...recorder, collection, gutter, pipeline, state, settle, addError, dispose };
   }
 
-  test("pipeline: only diagnostics of the active document schedule an update", async () => {
+  test("pipeline: only diagnostics of a shown document schedule an update", async () => {
     const doc = await openDoc("const x = 1;");
     const { editor, take, gutter, pipeline, state, settle, addError, dispose } = setupPipeline(doc);
     const other = vscode.Uri.file("/test/other.ts");
@@ -191,9 +191,9 @@ suite("Redraw suppression in the renderers", () => {
 
     try {
       pipeline.scheduleDiagnosticsUpdate([other]);
-      state.active = undefined;
+      state.editors = [];
       pipeline.scheduleDiagnosticsUpdate([doc.uri]);
-      state.active = editor;
+      state.editors = [editor];
       await settle();
       assert.strictEqual(take().length, 0);
 
@@ -204,6 +204,23 @@ suite("Redraw suppression in the renderers", () => {
         take().map((c) => c.type),
         [gutter],
       );
+    } finally {
+      dispose();
+    }
+  });
+
+  test("pipeline: every shown editor is updated, not only one", async () => {
+    const doc = await openDoc("const x = 1;");
+    const { editor, take, pipeline, state, settle, addError, dispose } = setupPipeline(doc);
+    const split = makeEditor(doc);
+    state.editors = [editor, split.editor];
+    addError();
+
+    try {
+      pipeline.scheduleDiagnosticsUpdate([doc.uri]);
+      await settle();
+      assert.ok(take().some((c) => c.decorations.length === 1));
+      assert.ok(split.take().some((c) => c.decorations.length === 1));
     } finally {
       dispose();
     }

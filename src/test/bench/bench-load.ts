@@ -34,7 +34,7 @@ function createMemoryMemento(): vscode.Memento {
 }
 
 // デバウンス後に実行される updateAll の所要時間と回数を、本体コードに計測処理を混ぜずに取る。
-// scheduleUpdate のタイマーは getActiveEditor() を呼んでから updateAll を実行し、updateAll は
+// scheduleUpdate のタイマーは getEditors() を呼んでから updateAll を実行し、updateAll は
 // showForEditor で終わるので、この 2 点を包んで区間を測る。
 function createUpdateProbe(real: ReturnType<typeof createBetterComments>) {
   let executed = 0;
@@ -56,9 +56,9 @@ function createUpdateProbe(real: ReturnType<typeof createBetterComments>) {
 
   return {
     better,
-    getActiveEditor: () => {
+    getEditors: () => {
       startedAt = performance.now();
-      return vscode.window.activeTextEditor;
+      return vscode.window.visibleTextEditors;
     },
     getExecuted: () => executed,
     getDurations: () => durations,
@@ -79,7 +79,7 @@ export async function runLoadBench() {
   const probe = createUpdateProbe(realBetter);
   const bookmarkManager = createBookmarkManager(
     { ...benchContext, workspaceState: createMemoryMemento() },
-    { getActiveEditor: () => vscode.window.activeTextEditor },
+    { getEditors: () => vscode.window.visibleTextEditors },
   );
 
   const collection = vscode.languages.createDiagnosticCollection("bench-load");
@@ -91,7 +91,7 @@ export async function runLoadBench() {
     getBookmarkedLines: (uri) => bookmarkManager.getBookmarkedLines(uri),
     isGutterEnabled: () => true,
     isDiagLineEnabled: () => true,
-    getActiveEditor: probe.getActiveEditor,
+    getEditors: probe.getEditors,
   });
 
   // extension.ts が onDidChangeTextDocument に登録するのと同じハンドラ
@@ -100,6 +100,7 @@ export async function runLoadBench() {
     bookmarkManager,
     scheduleUpdate: () => pipeline.scheduleUpdate(),
     getActiveEditor: () => vscode.window.activeTextEditor,
+    getEditors: () => vscode.window.visibleTextEditors,
   });
 
   const results: BenchResult[] = [];

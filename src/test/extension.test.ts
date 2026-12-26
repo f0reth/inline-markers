@@ -57,4 +57,13 @@ suite("extension — activation", () => {
       );
     }
   });
+
+  test("deleteItem without a tree item does not throw", async () => {
+    const ext = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(ext);
+    await ext.activate();
+    await assert.doesNotReject(() =>
+      Promise.resolve(vscode.commands.executeCommand("inline-markers.bookmark.deleteItem")),
+    );
+  });
 });

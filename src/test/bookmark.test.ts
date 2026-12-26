@@ -24,7 +24,7 @@ function makeContext() {
 }
 
 function makeManager(ctx: ReturnType<typeof makeContext>) {
-  return createBookmarkManager(ctx, { getActiveEditor: () => vscode.window.activeTextEditor });
+  return createBookmarkManager(ctx, { getEditors: () => vscode.window.visibleTextEditors });
 }
 
 const URI_A = "file:///workspace/a.ts";
@@ -342,12 +342,15 @@ suite("BookmarkManager — API surface", () => {
 });
 
 type ContentChange = {
-  range: { start: { line: number }; end: { line: number } };
+  range: {
+    start: { line: number; character: number };
+    end: { line: number; character: number };
+  };
   text: string;
 };
 
 // minimal stub of TextDocumentChangeEvent: shiftBookmarks only reads contentChanges,
-// and applyShift only reads range.start.line / range.end.line / text on each change.
+// and applyShift only reads range.start / range.end / text on each change.
 function makeChangeEvent(uriStr: string, changes: ContentChange[]) {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
   return {
@@ -357,7 +360,7 @@ function makeChangeEvent(uriStr: string, changes: ContentChange[]) {
 }
 
 function insertChange(line: number, text: string): ContentChange {
-  return { range: { start: { line }, end: { line } }, text };
+  return { range: { start: { line, character: 0 }, end: { line, character: 0 } }, text };
 }
 
 suite("BookmarkManager — shiftBookmarks tree notification", () => {
@@ -389,7 +392,10 @@ suite("BookmarkManager — shiftBookmarks tree notification", () => {
     await mgr.shiftBookmarks(
       URI_A,
       makeChangeEvent(URI_A, [
-        { range: { start: { line: 4 }, end: { line: 4 } }, text: "updated content" },
+        {
+          range: { start: { line: 4, character: 0 }, end: { line: 4, character: 0 } },
+          text: "updated content",
+        },
       ]),
     );
     await wait(350);
@@ -437,7 +443,10 @@ suite("applyShift — single-line insertions", () => {
   test("inserting lines above a bookmark shifts it down by delta", () => {
     const bookmarks: Bookmark[] = [{ uri: URI_A, line: 5 }];
     const result = applyShift(bookmarks, [
-      { range: { start: { line: 2 }, end: { line: 2 } }, text: "a\nb\nc" },
+      {
+        range: { start: { line: 2, character: 0 }, end: { line: 2, character: 0 } },
+        text: "a\nb\nc",
+      },
     ]);
     assert.strictEqual(result[0].line, 7);
   });
@@ -445,7 +454,7 @@ suite("applyShift — single-line insertions", () => {
   test("inserting lines below a bookmark does not move it", () => {
     const bookmarks: Bookmark[] = [{ uri: URI_A, line: 3 }];
     const result = applyShift(bookmarks, [
-      { range: { start: { line: 5 }, end: { line: 5 } }, text: "a\nb" },
+      { range: { start: { line: 5, character: 0 }, end: { line: 5, character: 0 } }, text: "a\nb" },
     ]);
     assert.strictEqual(result[0].line, 3);
   });
@@ -453,7 +462,10 @@ suite("applyShift — single-line insertions", () => {
   test("single-line edit on the same line as a bookmark does not remove it", () => {
     const bookmarks: Bookmark[] = [{ uri: URI_A, line: 4 }];
     const result = applyShift(bookmarks, [
-      { range: { start: { line: 4 }, end: { line: 4 } }, text: "updated content" },
+      {
+        range: { start: { line: 4, character: 0 }, end: { line: 4, character: 0 } },
+        text: "updated content",
+      },
     ]);
     assert.strictEqual(result.length, 1);
     assert.strictEqual(result[0].line, 4);
@@ -468,7 +480,7 @@ suite("applyShift — multi-line deletions", () => {
       { uri: URI_A, line: 8 },
     ];
     const result = applyShift(bookmarks, [
-      { range: { start: { line: 3 }, end: { line: 6 } }, text: "" },
+      { range: { start: { line: 3, character: 0 }, end: { line: 6, character: 0 } }, text: "" },
     ]);
     assert.strictEqual(result.length, 2);
     assert.strictEqual(result[0].line, 2);
@@ -478,7 +490,7 @@ suite("applyShift — multi-line deletions", () => {
   test("bookmarks below a deletion are shifted up", () => {
     const bookmarks: Bookmark[] = [{ uri: URI_A, line: 10 }];
     const result = applyShift(bookmarks, [
-      { range: { start: { line: 4 }, end: { line: 7 } }, text: "" },
+      { range: { start: { line: 4, character: 0 }, end: { line: 7, character: 0 } }, text: "" },
     ]);
     assert.strictEqual(result[0].line, 7);
   });
@@ -486,15 +498,15 @@ suite("applyShift — multi-line deletions", () => {
   test("bookmark at the start of a multi-line deletion is removed", () => {
     const bookmarks: Bookmark[] = [{ uri: URI_A, line: 3 }];
     const result = applyShift(bookmarks, [
-      { range: { start: { line: 3 }, end: { line: 5 } }, text: "" },
+      { range: { start: { line: 3, character: 0 }, end: { line: 5, character: 0 } }, text: "" },
     ]);
     assert.strictEqual(result.length, 0);
   });
 
-  test("bookmark at the end of a multi-line deletion is removed", () => {
+  test("bookmark on a partially deleted end line is removed", () => {
     const bookmarks: Bookmark[] = [{ uri: URI_A, line: 5 }];
     const result = applyShift(bookmarks, [
-      { range: { start: { line: 3 }, end: { line: 5 } }, text: "" },
+      { range: { start: { line: 3, character: 0 }, end: { line: 5, character: 2 } }, text: "" },
     ]);
     assert.strictEqual(result.length, 0);
   });
@@ -507,8 +519,8 @@ suite("applyShift — multiple changes processed bottom-up", () => {
       { uri: URI_A, line: 8 },
     ];
     const result = applyShift(bookmarks, [
-      { range: { start: { line: 1 }, end: { line: 1 } }, text: "a\nb" },
-      { range: { start: { line: 6 }, end: { line: 6 } }, text: "x\ny" },
+      { range: { start: { line: 1, character: 0 }, end: { line: 1, character: 0 } }, text: "a\nb" },
+      { range: { start: { line: 6, character: 0 }, end: { line: 6, character: 0 } }, text: "x\ny" },
     ]);
     assert.strictEqual(result[0].line, 3);
     assert.strictEqual(result[1].line, 10);
@@ -525,7 +537,12 @@ suite("applyShift — edge cases", () => {
   test("empty bookmarks array → returns empty array", () => {
     const result = applyShift(
       [],
-      [{ range: { start: { line: 0 }, end: { line: 0 } }, text: "a\nb" }],
+      [
+        {
+          range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+          text: "a\nb",
+        },
+      ],
     );
     assert.deepStrictEqual(result, []);
   });
@@ -533,7 +550,10 @@ suite("applyShift — edge cases", () => {
   test("bookmark with label retains label after line shift", () => {
     const bookmarks: Bookmark[] = [{ uri: URI_A, line: 5, label: "my note" }];
     const result = applyShift(bookmarks, [
-      { range: { start: { line: 2 }, end: { line: 2 } }, text: "a\nb\nc" },
+      {
+        range: { start: { line: 2, character: 0 }, end: { line: 2, character: 0 } },
+        text: "a\nb\nc",
+      },
     ]);
     assert.strictEqual(result[0].line, 7);
     assert.strictEqual(result[0].label, "my note");
@@ -542,12 +562,143 @@ suite("applyShift — edge cases", () => {
   test("deletion and insertion in same change set: only deletion affects bookmark between them", () => {
     const bookmarks: Bookmark[] = [{ uri: URI_A, line: 5 }];
     const result = applyShift(bookmarks, [
-      { range: { start: { line: 1 }, end: { line: 3 } }, text: "" },
-      { range: { start: { line: 8 }, end: { line: 8 } }, text: "a\nb\nc" },
+      { range: { start: { line: 1, character: 0 }, end: { line: 3, character: 0 } }, text: "" },
+      {
+        range: { start: { line: 8, character: 0 }, end: { line: 8, character: 0 } },
+        text: "a\nb\nc",
+      },
     ]);
     // Bottom-up: insertion at 8 processed first (bookmark at 5 not affected)
     // Then deletion {1-3} shifts bookmark from 5 to 3 (delta = -2)
     assert.strictEqual(result.length, 1);
     assert.strictEqual(result[0].line, 3);
+  });
+});
+
+suite("applyShift — surviving edge lines", () => {
+  const change = (from: [number, number], to: [number, number], text = "") => ({
+    range: {
+      start: { line: from[0], character: from[1] },
+      end: { line: to[0], character: to[1] },
+    },
+    text,
+  });
+  const shift = (lines: number[], c: ReturnType<typeof change>) =>
+    applyShift(
+      lines.map((line) => ({ uri: URI_A, line })),
+      [c],
+    ).map((b) => b.line);
+
+  test("deleting the previous line moves the bookmark up", () => {
+    assert.deepStrictEqual(shift([1], change([0, 0], [1, 0])), [0]);
+  });
+
+  test("the deleted line loses its bookmark while the next one keeps its own", () => {
+    assert.deepStrictEqual(shift([0, 1], change([0, 0], [1, 0])), [0]);
+    assert.deepStrictEqual(shift([0], change([0, 0], [1, 0])), []);
+  });
+
+  test("replacing whole lines keeps the following line's bookmark", () => {
+    assert.deepStrictEqual(shift([1, 3], change([1, 0], [3, 0], "x\ny\nz\n")), [4]);
+  });
+
+  test("deleting from the end of a line keeps that line's bookmark", () => {
+    assert.deepStrictEqual(shift([1, 2, 3], change([1, 12], [3, 12])), [1]);
+  });
+
+  test("joining two bookmarked lines leaves one bookmark", () => {
+    assert.deepStrictEqual(shift([1, 2], change([1, 12], [2, 0])), [1]);
+  });
+});
+
+suite("BookmarkManager — renameUri", () => {
+  test("moves a file's bookmarks in the index and in storage", async () => {
+    const ctx = makeContext();
+    const mgr = makeManager(ctx);
+    await mgr.toggle(URI_A, 3);
+    await mgr.renameUri(URI_A, URI_B);
+    assert.deepStrictEqual(mgr.getBookmarksForUri(URI_A), []);
+    assert.deepStrictEqual(mgr.getBookmarksForUri(URI_B), [{ uri: URI_B, line: 3 }]);
+    mgr.dispose();
+
+    const reloaded = makeManager(ctx);
+    assert.deepStrictEqual(reloaded.getBookmarks(), [{ uri: URI_B, line: 3 }]);
+    reloaded.dispose();
+  });
+
+  test("moves files below a renamed folder, not siblings sharing its prefix", async () => {
+    const mgr = makeManager(makeContext());
+    await mgr.toggle("file:///workspace/src/x/a.ts", 1);
+    await mgr.toggle("file:///workspace/src2/a.ts", 2);
+    await mgr.renameUri("file:///workspace/src", "file:///workspace/lib");
+    assert.deepStrictEqual(
+      mgr.getBookmarks().map((b) => b.uri),
+      ["file:///workspace/lib/x/a.ts", "file:///workspace/src2/a.ts"],
+    );
+    mgr.dispose();
+  });
+
+  test("does not duplicate a bookmark already on the target line", async () => {
+    const mgr = makeManager(makeContext());
+    await mgr.toggle(URI_A, 1);
+    await mgr.toggle(URI_B, 1);
+    await mgr.renameUri(URI_A, URI_B);
+    assert.deepStrictEqual(mgr.getBookmarks(), [{ uri: URI_B, line: 1 }]);
+    mgr.dispose();
+  });
+});
+
+suite("applyShift — insertions at the start of a line", () => {
+  const insert = (line: number, character: number, text: string) => ({
+    range: { start: { line, character }, end: { line, character } },
+    text,
+  });
+  const shift = (line: number, ...changes: ReturnType<typeof insert>[]) =>
+    applyShift([{ uri: URI_A, line }], changes)[0].line;
+
+  test("the bookmark follows its code down", () => {
+    assert.strictEqual(shift(3, insert(3, 0, "\n")), 4);
+    assert.strictEqual(shift(3, insert(3, 0, "a\r\nb\r\n")), 5);
+  });
+
+  test("a line split further right keeps its bookmark", () => {
+    assert.strictEqual(shift(3, insert(3, 4, "\n")), 3);
+  });
+
+  test("changes on one line give the same result in any order", () => {
+    assert.strictEqual(shift(3, insert(3, 0, "\n"), insert(3, 5, "\n")), 4);
+    assert.strictEqual(shift(3, insert(3, 5, "\n"), insert(3, 0, "\n")), 4);
+  });
+});
+
+suite("BookmarkManager — failed writes", () => {
+  test("a failed write keeps the change, notifies and warns once until a write succeeds", async () => {
+    const ctx = makeContext();
+    const { update } = ctx.workspaceState;
+    const fail = () => Promise.reject(new Error("disk full"));
+    const warnings: string[] = [];
+    const mgr = createBookmarkManager(ctx, {
+      getEditors: () => [],
+      showWarning: (message) => warnings.push(message),
+    });
+    const fired: (string | undefined)[] = [];
+    mgr.onDidChange((uri) => fired.push(uri));
+
+    ctx.workspaceState.update = fail;
+    await mgr.toggle(URI_A, 1);
+    await mgr.toggle(URI_A, 2);
+    assert.deepStrictEqual(fired, [URI_A, URI_A]);
+    assert.strictEqual(mgr.getBookmarks().length, 2);
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /disk full/);
+
+    ctx.workspaceState.update = update;
+    await mgr.toggle(URI_A, 3);
+    assert.strictEqual(ctx.workspaceState.get<Bookmark[]>("inline-markers.bookmarks").length, 3);
+
+    ctx.workspaceState.update = fail;
+    await mgr.toggle(URI_A, 4);
+    assert.strictEqual(warnings.length, 2);
+    mgr.dispose();
   });
 });

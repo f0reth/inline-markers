@@ -691,3 +691,95 @@ suite("markers-tree — API surface", () => {
     assert.ok(provider.onDidChangeTreeData !== undefined);
   });
 });
+
+suite("markers-tree — large files", () => {
+  test("a closed file above 5 MB is not scanned, but its bookmark text is shown", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "inline-markers-large-"));
+    try {
+      const write = async (name: string, size: number) => {
+        const file = path.join(dir, name);
+        await fs.writeFile(file, "// TODO: big\n".padEnd(size, " "));
+        return vscode.Uri.file(file).toString();
+      };
+      const limit = 5 * 1024 * 1024;
+      const atLimit = await write("at-limit.ts", limit);
+      const large = await write("large.ts", limit + 1);
+      const provider = createMarkersTreeProvider({
+        getBookmarks: () => [{ uri: large, line: 0 }],
+        getBookmarksForUri: (uri) => (uri === large ? [{ uri, line: 0 }] : []),
+        getScanConfig: readCommentScanConfig,
+        findFiles: () => Promise.resolve([atLimit, large].map((uri) => vscode.Uri.parse(uri))),
+      });
+      const done = waitForRefresh(provider);
+      provider.setVisible(true);
+      await done;
+      assert.deepStrictEqual(
+        provider
+          .getChildren(createSectionTreeItem("Comments", "comments"))
+          .flatMap((n) => (n.kind === "markerFile" ? [n.fileUri] : [])),
+        [atLimit],
+      );
+      assert.deepStrictEqual(
+        provider
+          .getChildren(createMarkerFileTreeItem(large, "large.ts", "bookmarks"))
+          .map((n) => n.label),
+        ["L1: // TODO: big"],
+      );
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("opening and closing a file above 5 MB lists and unlists its comments", async function () {
+    this.timeout(20_000);
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "inline-markers-large-"));
+    const registrations: vscode.Disposable[] = [];
+    try {
+      const file = vscode.Uri.file(path.join(dir, "large.txt"));
+      // multi-byte text: above the limit in bytes, below it in characters
+      const line = `${"あ".repeat(100)}\n`;
+      await fs.writeFile(file.fsPath, `// TODO: big\n${line.repeat(18_000)}`);
+      const provider = createMarkersTreeProvider({
+        getBookmarks: () => [],
+        getBookmarksForUri: () => [],
+        getScanConfig: readCommentScanConfig,
+        findFiles: () => Promise.resolve([file]),
+      });
+      const listed = () =>
+        provider
+          .getChildren(createSectionTreeItem("Comments", "comments"))
+          .flatMap((n) => (n.kind === "markerFile" ? [n.fileUri] : []));
+      registrations.push(
+        vscode.workspace.onDidOpenTextDocument((d) => provider.documentOpened(d.uri.toString())),
+        vscode.workspace.onDidCloseTextDocument((d) => provider.documentClosed(d.uri.toString())),
+      );
+
+      const shown = waitForRefresh(provider);
+      provider.setVisible(true);
+      await shown;
+      assert.deepStrictEqual(listed(), []);
+
+      const opened = waitForRefresh(provider);
+      // not openTextDocument, which would keep the document open after its editor is closed
+      await vscode.commands.executeCommand("vscode.open", file);
+      await opened;
+      assert.deepStrictEqual(listed(), [file.toString()]);
+
+      // changing the language closes and reopens the document: it must stay listed
+      const doc = vscode.workspace.textDocuments.find((d) => d.uri.toString() === file.toString());
+      assert.ok(doc);
+      const reopened = waitForRefresh(provider);
+      await vscode.languages.setTextDocumentLanguage(doc, "markdown");
+      await reopened;
+      assert.deepStrictEqual(listed(), [file.toString()]);
+
+      const closed = waitForRefresh(provider);
+      await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+      await closed;
+      assert.deepStrictEqual(listed(), []);
+    } finally {
+      for (const r of registrations) r.dispose();
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});

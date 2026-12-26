@@ -14,17 +14,30 @@ import {
 
 import { createDebouncer } from "./debounce";
 import { Bookmark } from "./types";
+import { under } from "./uri";
 
 const STORAGE_KEY = "inline-markers.bookmarks";
 
+interface LinePosition {
+  line: number;
+  character: number;
+}
+
+// A multi-line change drops the bookmarks of the lines it replaces. Two lines at its edges
+// survive: the start line when the change begins after its first column, and the end line when
+// the change stops at its first column (it then moves to where the change ends).
+// Likewise, inserting lines at the first column of a line pushes that line and its bookmark down.
 export function applyShift(
   bookmarks: Bookmark[],
   changes: ReadonlyArray<{
-    range: { start: { line: number }; end: { line: number } };
+    range: { start: LinePosition; end: LinePosition };
     text: string;
   }>,
 ): Bookmark[] {
-  const sorted = changes.toSorted((a, b) => b.range.start.line - a.range.start.line);
+  const sorted = changes.toSorted(
+    (a, b) =>
+      b.range.start.line - a.range.start.line || b.range.start.character - a.range.start.character,
+  );
   let current = [...bookmarks];
 
   for (const change of sorted) {
@@ -34,15 +47,30 @@ export function applyShift(
     const delta = addedLines - (endLine - startLine);
 
     if (startLine < endLine) {
-      current = current.filter((b) => b.line < startLine || b.line > endLine);
+      const keepStart = change.range.start.character > 0;
+      const keepEnd = change.range.end.character === 0;
+      current = current.filter(
+        (b) =>
+          b.line < startLine ||
+          b.line > endLine ||
+          (keepStart && b.line === startLine) ||
+          (keepEnd && b.line === endLine),
+      );
     }
 
     if (delta !== 0) {
-      current = current.map((b) => (b.line > startLine ? { ...b, line: b.line + delta } : b));
+      const pushed =
+        startLine === endLine &&
+        change.range.start.character === 0 &&
+        change.range.end.character === 0;
+      const firstMoved = pushed ? startLine : startLine + 1;
+      current = current.map((b) => (b.line >= firstMoved ? { ...b, line: b.line + delta } : b));
     }
   }
 
-  return current;
+  // joining two bookmarked lines leaves both bookmarks on the same line
+  const seen = new Set<number>();
+  return current.filter((b) => !seen.has(b.line) && seen.add(b.line));
 }
 
 // applyShift preserves element order (map/filter only), so an index-wise line
@@ -64,8 +92,9 @@ function jump(bookmark: Bookmark): void {
 type BookmarkContext = Pick<ExtensionContext, "asAbsolutePath" | "workspaceState">;
 
 export interface BookmarkDeps {
-  // the editor whose gutter is redrawn after a mutation
-  getActiveEditor: () => TextEditor | undefined;
+  // the editors whose gutter is redrawn after a mutation
+  getEditors: () => readonly TextEditor[];
+  showWarning?: (message: string) => void;
 }
 
 export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDeps) {
@@ -81,6 +110,9 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
   const index = new Map<string, Bookmark[]>(); // uri -> its bookmarks (avoids full scans)
   // serializes workspaceState writes so rapid mutations can't interleave into a lost update
   let writeChain: Promise<void> = Promise.resolve();
+  let saveFailed = false;
+  const showWarning =
+    deps.showWarning ?? ((message: string) => void window.showWarningMessage(message));
 
   function rebuildIndex(): void {
     index.clear();
@@ -106,19 +138,29 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
     shiftNotifier.schedule();
   }
 
+  // Never rejects: the in-memory bookmarks stay in effect, and since every write holds all of
+  // them, the next successful one makes up for a failure. Warns once per run of failures.
   function persist(): Promise<void> {
     const snapshot = bookmarks.slice();
-    const next = writeChain.then(() => context.workspaceState.update(STORAGE_KEY, snapshot));
-    // keep the chain progressing even if one write rejects, preserving write order
-    writeChain = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    writeChain = writeChain
+      .then(() => context.workspaceState.update(STORAGE_KEY, snapshot))
+      .then(
+        () => {
+          saveFailed = false;
+        },
+        (error: unknown) => {
+          if (saveFailed) return;
+          saveFailed = true;
+          const reason = error instanceof Error ? error.message : String(error);
+          showWarning(
+            `Inline Markers: bookmarks could not be saved and may be lost on restart (${reason}). Saving is retried on the next change.`,
+          );
+        },
+      );
+    return writeChain;
   }
 
-  function updateDecorations(editor: TextEditor | undefined): void {
-    if (!editor) return;
+  function updateDecorations(editor: TextEditor): void {
     const uriStr = editor.document.uri.toString();
     const opts: DecorationOptions[] = (index.get(uriStr) ?? []).map((b) => ({
       range: new Range(b.line, 0, b.line, 0),
@@ -126,11 +168,19 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
     editor.setDecorations(gutterDeco, opts);
   }
 
+  // uri: the only file affected, or undefined for all
+  function redraw(uri?: string): void {
+    for (const editor of deps.getEditors()) {
+      if (uri === undefined || editor.document.uri.toString() === uri) updateDecorations(editor);
+    }
+  }
+
+  // the display does not wait for the write, nor depend on its success
   async function commit(uri?: string): Promise<void> {
     rebuildIndex();
-    await persist();
-    updateDecorations(deps.getActiveEditor());
+    redraw(uri);
     _onDidChange.fire(uri);
+    await persist();
   }
 
   function removeWhere(uriStr: string, line: number): void {
@@ -157,6 +207,20 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
   async function deleteBookmark(bookmark: Bookmark): Promise<void> {
     removeWhere(bookmark.uri, bookmark.line);
     await commit(bookmark.uri);
+  }
+
+  // moves the bookmarks of a renamed file, or of every file below a renamed folder
+  async function renameUri(oldUri: string, newUri: string): Promise<void> {
+    if (!bookmarks.some((b) => under(b.uri, oldUri))) return;
+    const seen = new Set<string>();
+    bookmarks = bookmarks
+      .map((b) => (under(b.uri, oldUri) ? { ...b, uri: newUri + b.uri.slice(oldUri.length) } : b))
+      .filter((b) => {
+        // the target may have had a bookmark on the same line (overwritten file)
+        const key = `${b.line}:${b.uri}`;
+        return !seen.has(key) && seen.add(key);
+      });
+    await commit();
   }
 
   // dir 1: the nearest bookmark below the cursor, wrapping to the first; dir -1: the nearest
@@ -186,9 +250,9 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
 
     bookmarks = bookmarks.filter((b) => b.uri !== uriStr).concat(shifted);
     rebuildIndex();
-    await persist();
-    updateDecorations(deps.getActiveEditor());
+    redraw(uriStr);
     scheduleShiftNotify(uriStr);
+    await persist();
   }
 
   function dispose(): void {
@@ -207,6 +271,7 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
     clearAll,
     clearFile,
     deleteBookmark,
+    renameUri,
     jump,
     navigateNext: (editor: TextEditor) => navigate(editor, 1),
     navigatePrevious: (editor: TextEditor) => navigate(editor, -1),

@@ -119,6 +119,12 @@
       }
     ],
     "menus": {
+      "commandPalette": [
+        {
+          "command": "inline-markers.bookmark.deleteItem",
+          "when": "false"
+        }
+      ],
       "view/title": [
         {
           "command": "inline-markers.markers.refresh",
