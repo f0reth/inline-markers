@@ -18,15 +18,18 @@ function makeHarness(
   activeDocument: vscode.TextDocument | undefined,
   splitDocument?: vscode.TextDocument,
 ) {
-  const calls = { showLine: 0, schedule: 0, shift: [] as string[] };
+  const calls = { showLine: 0, schedule: 0, shift: [] as string[], tracked: [] as number[] };
   // the handler only reads editor.document
   const activeEditor = activeDocument
     ? // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
       ({ document: activeDocument } as unknown as vscode.TextEditor)
     : undefined;
   const handler = createTextChangeHandler({
-    diagLine: {
-      showForEditor: () => {
+    pipeline: {
+      trackEdit: () => {
+        calls.tracked.push(calls.showLine);
+      },
+      showInline: () => {
         calls.showLine++;
       },
     },
@@ -64,6 +67,7 @@ suite("createTextChangeHandler", () => {
     const { calls, handler } = makeHarness(doc);
     await handler(makeEvent(doc, [singleLine(3, "x")]));
     assert.strictEqual(calls.showLine, 1);
+    assert.deepStrictEqual(calls.tracked, [0], "the edit is tracked before the re-show");
     assert.strictEqual(calls.schedule, 1);
     assert.deepStrictEqual(calls.shift, [URI.toString()]);
   });
@@ -94,6 +98,7 @@ suite("createTextChangeHandler", () => {
     await handler(makeEvent(otherDoc, [singleLine(0, "x")]));
     assert.strictEqual(calls.showLine, 0);
     assert.strictEqual(calls.schedule, 0);
+    assert.strictEqual(calls.tracked.length, 1);
     assert.deepStrictEqual(calls.shift, [otherDoc.uri.toString()]);
   });
 

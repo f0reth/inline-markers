@@ -573,6 +573,93 @@ suite("markers-tree — incremental refresh", () => {
     assert.deepStrictEqual(labels(uri), ["L1: updated", "L3: (unavailable)"]);
   });
 
+  test("closing a file outside the workspace keeps its bookmark labels and drops unsaved text", async () => {
+    const uri = "file:///outside.ts";
+    const bookmarks = [{ uri, line: 0 }];
+    let source = "unsaved";
+    const provider = createMarkersTreeProvider({
+      getBookmarks: () => bookmarks,
+      getBookmarksForUri: (key) => bookmarks.filter((b) => b.uri === key),
+      getScanConfig: readCommentScanConfig,
+      findFiles: () => Promise.resolve([]),
+      readText: () => Promise.resolve(source),
+    });
+    await show(provider);
+
+    source = "saved";
+    const done = waitForRefresh(provider);
+    provider.documentClosed(uri, false);
+    await done;
+    assert.deepStrictEqual(
+      provider
+        .getChildren(createMarkerFileTreeItem(uri, uri, "bookmarks"))
+        .map((item) => item.label),
+      ["L1: saved"],
+    );
+  });
+
+  test("files.exclude with a when clause only excludes files that have the sibling", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "inline-markers-when-"));
+    const config = vscode.workspace.getConfiguration("files", null);
+    const previous = config.inspect("exclude")?.globalValue;
+    try {
+      const uris = ["built.js", "built.ts", "own.js"].map((name) =>
+        vscode.Uri.file(path.join(dir, name)),
+      );
+      for (const uri of uris) await fs.writeFile(uri.fsPath, "// TODO: test");
+      await config.update(
+        "exclude",
+        { "**/*.js": { when: "$(basename).ts" } },
+        vscode.ConfigurationTarget.Global,
+      );
+      let exclude: unknown;
+      const provider = createMarkersTreeProvider({
+        getBookmarks: () => [],
+        getBookmarksForUri: () => [],
+        getScanConfig: readCommentScanConfig,
+        findFiles: (_include, glob) => {
+          exclude = glob;
+          return Promise.resolve(uris);
+        },
+      });
+      const expected = [uris[1], uris[2]].map(String);
+      await show(provider);
+      assert.ok(typeof exclude === "string" && !exclude.includes("*.js"));
+      assert.deepStrictEqual(files(provider), expected);
+
+      const done = waitForRefresh(provider);
+      provider.refreshComments(uris[0].toString());
+      await done;
+      assert.deepStrictEqual(files(provider), expected);
+
+      // the sibling goes and comes back, without any event for the file it excludes
+      const [js, ts, own] = uris;
+      const removed = waitForRefresh(provider);
+      await fs.rm(ts.fsPath);
+      provider.removeComment(ts.toString());
+      await removed;
+      assert.deepStrictEqual(files(provider), [js, own].map(String));
+
+      const created = waitForRefresh(provider);
+      await fs.writeFile(ts.fsPath, "// TODO: test");
+      provider.refreshCreated(ts.toString());
+      await created;
+      assert.deepStrictEqual(files(provider), expected);
+
+      // renaming the sibling away reveals the file, and excludes the one it now matches
+      const renamed = vscode.Uri.file(path.join(dir, "own.ts"));
+      const moved = waitForRefresh(provider);
+      await fs.rename(ts.fsPath, renamed.fsPath);
+      provider.removeComment(ts.toString());
+      provider.refreshCreated(renamed.toString());
+      await moved;
+      assert.deepStrictEqual(files(provider), [js, renamed].map(String));
+    } finally {
+      await config.update("exclude", previous, vscode.ConfigurationTarget.Global);
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("bookmark labels survive while a full refresh is running and when it fails", async () => {
     const uri = "file:///source.ts";
     const bookmarks = [{ uri, line: 0 }];
@@ -849,7 +936,9 @@ suite("markers-tree — large files", () => {
           .flatMap((n) => (n.kind === "markerFile" ? [n.fileUri] : []));
       registrations.push(
         vscode.workspace.onDidOpenTextDocument((d) => provider.documentOpened(d.uri.toString())),
-        vscode.workspace.onDidCloseTextDocument((d) => provider.documentClosed(d.uri.toString())),
+        vscode.workspace.onDidCloseTextDocument((d) =>
+          provider.documentClosed(d.uri.toString(), true),
+        ),
       );
 
       const shown = waitForRefresh(provider);

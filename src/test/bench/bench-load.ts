@@ -96,7 +96,7 @@ export async function runLoadBench() {
 
   // extension.ts が onDidChangeTextDocument に登録するのと同じハンドラ
   const handleTextChange = createTextChangeHandler({
-    diagLine,
+    pipeline,
     bookmarkManager,
     scheduleUpdate: () => pipeline.scheduleUpdate(),
     getActiveEditor: () => vscode.window.activeTextEditor,

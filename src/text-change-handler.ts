@@ -1,10 +1,10 @@
 import { TextDocumentChangeEvent, TextEditor } from "vscode";
 
 import { createBookmarkManager } from "./bookmark";
-import { createDiagnosticLine } from "./diagnostic-line";
+import { createDiagnosticPipeline } from "./diagnostic-pipeline";
 
 export interface TextChangeDeps {
-  diagLine: Pick<ReturnType<typeof createDiagnosticLine>, "showForEditor">;
+  pipeline: Pick<ReturnType<typeof createDiagnosticPipeline>, "trackEdit" | "showInline">;
   bookmarkManager: Pick<ReturnType<typeof createBookmarkManager>, "shiftBookmarks">;
   scheduleUpdate: () => void;
   getActiveEditor: () => TextEditor | undefined;
@@ -16,6 +16,8 @@ export interface TextChangeDeps {
 // leaves the full update to the debounced pipeline (scheduleUpdate).
 export function createTextChangeHandler(deps: TextChangeDeps) {
   return (e: TextDocumentChangeEvent): Promise<void> => {
+    // first: everything below draws the diagnostics where this edit has moved them
+    deps.pipeline.trackEdit(e);
     const editor = deps.getActiveEditor();
     if (editor && e.document === editor.document) {
       // edits that keep every line in place: re-show the inline messages right away so they
@@ -24,7 +26,7 @@ export function createTextChangeHandler(deps: TextChangeDeps) {
         e.contentChanges.length > 0 &&
         e.contentChanges.every((c) => c.range.isSingleLine && !c.text.includes("\n"))
       ) {
-        deps.diagLine.showForEditor(editor);
+        deps.pipeline.showInline(editor);
       }
     }
     if (deps.getEditors().some((shown) => shown.document === e.document)) deps.scheduleUpdate();

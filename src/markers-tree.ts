@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs";
+import { posix } from "node:path";
 import { promisify } from "node:util";
 
 import {
@@ -153,7 +154,7 @@ export type MarkersTreeProvider = {
   refreshComments(uri: string): void;
   refreshCreated(uri: string): void;
   documentOpened(uri: string): void;
-  documentClosed(uri: string): void;
+  documentClosed(uri: string, watched: boolean): void;
   removeComment(uri: string): void;
   refreshAll(): Promise<void>;
 };
@@ -219,10 +220,47 @@ function mayExceedScanLimit(doc: TextDocument) {
 // max number of files scanned concurrently during a full refresh
 const SCAN_CONCURRENCY = 24;
 
-function enabledPatterns(section: string, key: string) {
-  const settings = workspace.getConfiguration(section, null).get<Record<string, boolean>>(key, {});
+// A pattern set to { "when": "$(basename).ts" }: it only excludes a file that has such a sibling.
+interface ConditionalExclude {
+  res: RegExp[];
+  when: string;
+}
+
+function readPatterns(section: string, key: string) {
+  const settings = workspace.getConfiguration(section, null).get<Record<string, unknown>>(key, {});
+  const conditional: ConditionalExclude[] = [];
+  for (const [pattern, value] of Object.entries(settings)) {
+    if (typeof value !== "object" || value === null || !("when" in value)) continue;
+    if (typeof value.when !== "string") continue;
+    conditional.push({ res: compileGlobs([pattern]).res, when: value.when });
+  }
   // one invalid pattern would break the whole scan (they are joined into a single glob)
-  return compileGlobs(Object.keys(settings).filter((pattern) => settings[pattern]));
+  const always = compileGlobs(Object.keys(settings).filter((p) => settings[p] === true));
+  return { ...always, conditional };
+}
+
+async function exists(uri: Uri) {
+  try {
+    await workspace.fs.stat(uri);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// the name of the sibling that excludes the file called name
+function siblingName(name: string, when: string) {
+  const stem = name.slice(0, name.length - posix.extname(name).length);
+  return when.replace("$(basename)", () => stem);
+}
+
+async function hasExcludingSibling(uri: Uri, path: string, conditional: ConditionalExclude[]) {
+  for (const { res, when } of conditional) {
+    if (!isExcluded(path, res)) continue;
+    const sibling = siblingName(posix.basename(uri.path), when);
+    if (await exists(Uri.joinPath(uri, "..", sibling))) return true;
+  }
+  return false;
 }
 
 function matchesPath(path: string, patterns: RegExp[]) {
@@ -238,6 +276,41 @@ function matchesPath(path: string, patterns: RegExp[]) {
 
 function relativePath(uri: Uri) {
   return workspace.asRelativePath(uri, false).replaceAll("\\", "/");
+}
+
+// The files whose conditional exclusion may have changed because the given ones came or went.
+async function findDependents(uris: readonly string[], conditional: ConditionalExclude[]) {
+  // each folder is listed once, however many of its files changed (e.g. by switching branches)
+  const folders = new Map<string, { folder: Uri; names: Set<string> }>();
+  for (const uri of uris) {
+    const target = Uri.parse(uri);
+    const folder = Uri.joinPath(target, "..");
+    const key = folder.toString();
+    let entry = folders.get(key);
+    if (!entry) folders.set(key, (entry = { folder, names: new Set() }));
+    // case is ignored as some file systems do; at worst a file is rescanned needlessly
+    entry.names.add(posix.basename(target.path).toLowerCase());
+  }
+  const dependents: Uri[] = [];
+  for (const { folder, names } of folders.values()) {
+    let entries: [string, FileType][];
+    try {
+      entries = await workspace.fs.readDirectory(folder);
+    } catch {
+      continue; // the folder is gone, and its files with it
+    }
+    for (const [name, type] of entries) {
+      if (type & FileType.Directory) continue;
+      const matching = conditional.filter(({ when }) =>
+        names.has(siblingName(name, when).toLowerCase()),
+      );
+      if (matching.length === 0) continue;
+      const file = Uri.joinPath(folder, name);
+      const path = relativePath(file);
+      if (matching.some(({ res }) => isExcluded(path, res))) dependents.push(file);
+    }
+  }
+  return dependents;
 }
 
 export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreeProvider {
@@ -258,6 +331,7 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
   let running: Promise<void> | undefined;
   let excludeGlob: string | undefined;
   let excludes: RegExp[] = [];
+  let conditionalExcludes: ConditionalExclude[] = [];
   let watcherExcludes: RegExp[] = [];
   let unwatched = false;
   // files scanned from an open document whose result may not hold once it is closed: it had
@@ -324,7 +398,10 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     open?: TextDocument,
   ): Promise<void> {
     const path = relativePath(target);
-    if (matchesPath(path, excludes)) {
+    if (
+      matchesPath(path, excludes) ||
+      (await hasExcludingSibling(target, path, conditionalExcludes))
+    ) {
       commentCache.delete(uri);
       return;
     }
@@ -396,6 +473,8 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     }
     const changed = [...changes];
     const additions = [...created];
+    // files that came or went, which may exclude or reveal a sibling
+    const siblings = conditionalExcludes.length > 0 ? [...created, ...removed] : [];
     fullScan = allBookmarks = false;
     pendingBookmarks.clear();
     changes.clear();
@@ -411,17 +490,18 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     }
     removed.clear();
 
-    if (full || changed.length || additions.length) {
+    if (full || changed.length || additions.length || siblings.length) {
       const cfg = getScanConfig();
       // keyed by the cache key; the Uri is passed on so that it is parsed at most once
       const files = new Map<string, Uri>();
       if (full) {
-        const search = enabledPatterns("search", "exclude");
-        const hidden = enabledPatterns("files", "exclude");
+        const search = readPatterns("search", "exclude");
+        const hidden = readPatterns("files", "exclude");
         const globs = [...cfg.excludeGlobs, ...search.valid, ...hidden.valid];
         excludeGlob = globs.length ? `{${globs.join(",")}}` : undefined;
         excludes = [...cfg.excludeRes, ...search.res, ...hidden.res];
-        watcherExcludes = enabledPatterns("files", "watcherExclude").res;
+        conditionalExcludes = [...search.conditional, ...hidden.conditional];
+        watcherExcludes = readPatterns("files", "watcherExclude").res;
         unwatched = false;
         const found = await (deps.findFiles ?? workspace.findFiles)("**/*", excludeGlob);
         commentCache.clear();
@@ -431,6 +511,8 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
       } else {
         for (const uri of changed) files.set(uri, Uri.parse(uri));
         for (const uri of additions) await collectCreated(uri, files);
+        for (const file of await findDependents(siblings, conditionalExcludes))
+          files.set(file.toString(), file);
       }
       // Index open buffers once per batch, including unsaved edits.
       const open = new Map(workspace.textDocuments.map((doc) => [doc.uri.toString(), doc]));
@@ -510,8 +592,11 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     if (tooLarge.delete(uri)) refreshComments(uri);
   }
 
-  function documentClosed(uri: string): void {
+  // watched: whether the file is in the workspace, so that the watcher reports its changes
+  function documentClosed(uri: string, watched: boolean): void {
     if (rescanOnClose.delete(uri)) refreshComments(uri);
+    // unsaved edits may have been dropped, and nothing else will report it
+    else if (!watched && getBookmarksForUri(uri).length > 0) refreshBookmarks(uri);
   }
 
   function refreshCreated(uri: string): void {

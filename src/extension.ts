@@ -73,7 +73,7 @@ export function activate(context: ExtensionContext) {
   const { updateDiagnosticsOnly, updateAll, scheduleUpdate, scheduleDiagnosticsUpdate } = pipeline;
 
   const onTextChange = createTextChangeHandler({
-    diagLine,
+    pipeline,
     bookmarkManager,
     scheduleUpdate: () => scheduleUpdate(),
     getActiveEditor: () => window.activeTextEditor,
@@ -117,12 +117,8 @@ export function activate(context: ExtensionContext) {
     }),
     workspace.onDidCloseTextDocument((doc) => {
       forgetDocument(doc.uri);
-      if (workspace.getWorkspaceFolder(doc.uri)) {
-        markersTreeProvider.documentClosed(doc.uri.toString());
-      } else {
-        // The workspace watcher cannot invalidate files outside its roots.
-        markersTreeProvider.removeComment(doc.uri.toString());
-      }
+      const watched = workspace.getWorkspaceFolder(doc.uri) !== undefined;
+      markersTreeProvider.documentClosed(doc.uri.toString(), watched);
     }),
     workspace.onDidChangeConfiguration((e) => {
       const commentsChanged = e.affectsConfiguration("inline-markers.comments");

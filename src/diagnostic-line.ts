@@ -78,6 +78,15 @@ export function truncateMessage(message: string, maxLineLength: number): string 
   return message;
 }
 
+// VS Code only shows the first line of a decoration's text, so line breaks become spaces
+export function toSingleLine(message: string): string {
+  return message
+    .split(/[\r\n\u2028\u2029]+/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .join(" ");
+}
+
 function createDeco(bgColor: string, color: string) {
   return window.createTextEditorDecorationType({
     after: { margin: "0 0 0 30px", backgroundColor: bgColor, color },
@@ -129,7 +138,7 @@ export function createDiagnosticLine() {
       const lineEnd = editor.document.lineAt(line).range.end;
       const currentRange = new Range(lineEnd, lineEnd);
 
-      const message = truncateMessage(rawMessage, settings.maxLineLength);
+      const message = truncateMessage(toSingleLine(rawMessage), settings.maxLineLength);
 
       categorizedOpts.get(severity)?.push({
         range: currentRange,

@@ -2,7 +2,12 @@ import * as assert from "node:assert";
 
 import * as vscode from "vscode";
 
-import { collapseByLine, createDiagnosticLine, truncateMessage } from "../diagnostic-line";
+import {
+  collapseByLine,
+  createDiagnosticLine,
+  toSingleLine,
+  truncateMessage,
+} from "../diagnostic-line";
 
 const SETTINGS_ON = {
   showLine: true,
@@ -142,6 +147,36 @@ suite("DiagnosticLine — collapseByLine", () => {
 
   test("empty input yields an empty map", () => {
     assert.strictEqual(collapseByLine([], "concat").size, 0);
+  });
+});
+
+suite("DiagnosticLine — multi-line messages", () => {
+  test("toSingleLine joins the lines with single spaces", () => {
+    assert.strictEqual(toSingleLine("a  b"), "a  b");
+    assert.strictEqual(toSingleLine("\na\r\n  b\n\n c\n"), "a b c");
+  });
+
+  test("concat shows every message even when the first one has several lines", async () => {
+    const document = await vscode.workspace.openTextDocument({ content: "x" });
+    const shown: (string | undefined)[] = [];
+    // showForEditor only uses document and setDecorations
+    // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+    const editor = {
+      document,
+      setDecorations: (_: unknown, decorations: vscode.DecorationOptions[]) => {
+        shown.push(...decorations.map((d) => d.renderOptions?.after?.contentText));
+      },
+    } as unknown as vscode.TextEditor;
+    const dl = createDiagnosticLine();
+    dl.updateSettings(SETTINGS_ON);
+    const severity = vscode.DiagnosticSeverity.Error;
+    dl.updateForTextDocument(document.uri, [
+      { severity, message: "first\n  detail", line: 0 },
+      { severity, message: "second", line: 0 },
+    ]);
+    dl.showForEditor(editor);
+    assert.deepStrictEqual(shown, ["\u00a0first detail / second\u00a0"]);
+    dl.dispose();
   });
 });
 

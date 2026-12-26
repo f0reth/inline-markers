@@ -1,10 +1,11 @@
-import { Range, TextEditor, Uri, languages } from "vscode";
+import { Range, TextEditor, Uri } from "vscode";
 
 import { createBetterComments } from "./comments";
 import { createDebouncer } from "./debounce";
 import { Decoration, createDecorationSetter } from "./decoration-setter";
 import { ILineOptions, createDiagnosticLine } from "./diagnostic-line";
 import { SplitDiagnosticInput, splitDiagnostics } from "./diagnostic-split";
+import { createDiagnosticTracker } from "./diagnostic-tracker";
 import { createGutterDecorators } from "./gutter";
 
 export interface PipelineDeps {
@@ -31,25 +32,43 @@ const looseUriKey = (uri: Uri) => uri.with({ path: uri.path.toLowerCase() }).toS
 
 // extension.ts の診断更新パイプライン（ガター + インライン行 + コメント）をまとめたファクトリ。
 // 振り分けの中核は純粋関数 splitDiagnostics に委譲し、ここは VS Code API への配線に徹する。
-// 状態（2 つのデバウンサ）はクロージャに閉じ込め、
+// 状態（2 つのデバウンサと診断位置のトラッカー）はクロージャに閉じ込め、
 // 外部依存（gutters / diagLine / better / ブックマーク / enabled フラグ / 対象エディタ）は注入する。
 export function createDiagnosticPipeline(deps: PipelineDeps) {
   const { gutters, diagLine, better, getBookmarkedLines } = deps;
   const setDecorations = createDecorationSetter();
+  const tracker = createDiagnosticTracker();
+
+  function readItems(editor: TextEditor): DiagnosticItem[] {
+    return tracker.read(editor.document).map(({ diagnostic, range }) => ({
+      severity: diagnostic.severity,
+      startLine: range.start.line,
+      range,
+      message: diagnostic.message,
+    }));
+  }
+
+  function drawInline(editor: TextEditor, items: readonly DiagnosticItem[]) {
+    const lineOptions: ILineOptions[] = items.map((d) => ({
+      severity: d.severity,
+      message: d.message,
+      line: d.startLine,
+    }));
+    diagLine.updateForTextDocument(editor.document.uri, lineOptions);
+    diagLine.showForEditor(editor);
+  }
+
+  // Redraws the inline messages only: cheap enough to run on every keystroke.
+  function showInline(editor: TextEditor) {
+    if (deps.isDiagLineEnabled()) drawInline(editor, readItems(editor));
+  }
 
   function updateDiagnosticsOnly(editor: TextEditor) {
     const diagLineEnabled = deps.isDiagLineEnabled();
     const gutterEnabled = deps.isGutterEnabled();
 
-    const diagnostics = languages.getDiagnostics(editor.document.uri);
     const bookmarkedLines = getBookmarkedLines(editor.document.uri);
-
-    const items: DiagnosticItem[] = diagnostics.map((d) => ({
-      severity: d.severity,
-      startLine: d.range.start.line,
-      range: d.range,
-      message: d.message,
-    }));
+    const items = readItems(editor);
 
     const { gutterBySeverity, inline } = splitDiagnostics(
       items,
@@ -66,15 +85,7 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
       setDecorations(editor, gutter, decorations);
     }
 
-    if (diagLineEnabled) {
-      const lineOptions: ILineOptions[] = inline.map((d) => ({
-        severity: d.severity,
-        message: d.message,
-        line: d.startLine,
-      }));
-      diagLine.updateForTextDocument(editor.document.uri, lineOptions);
-      diagLine.showForEditor(editor);
-    }
+    if (diagLineEnabled) drawInline(editor, inline);
   }
 
   function updateAll(editor: TextEditor) {
@@ -106,8 +117,12 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
   const scheduleDiagnosticsUpdate = (changedUris: readonly Uri[]) => {
     // getDiagnostics() ignores path case on case-insensitive file systems; matching loosely
     // costs at most one redundant update, whereas a strict match could miss one
-    const shown = new Set(deps.getEditors().map((e) => looseUriKey(e.document.uri)));
-    if (changedUris.some((uri) => shown.has(looseUriKey(uri)))) diagDebouncer.schedule();
+    const changed = new Set(changedUris.map(looseUriKey));
+    const affected = deps.getEditors().filter((e) => changed.has(looseUriKey(e.document.uri)));
+    if (affected.length === 0) return;
+    // an edit may come before the debounced update: follow the new diagnostics from now on
+    for (const { document } of affected) tracker.read(document);
+    diagDebouncer.schedule();
   };
 
   function dispose() {
@@ -115,5 +130,13 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
     diagDebouncer.cancel();
   }
 
-  return { updateDiagnosticsOnly, updateAll, scheduleUpdate, scheduleDiagnosticsUpdate, dispose };
+  return {
+    updateDiagnosticsOnly,
+    updateAll,
+    showInline,
+    trackEdit: tracker.applyEdit,
+    scheduleUpdate,
+    scheduleDiagnosticsUpdate,
+    dispose,
+  };
 }
