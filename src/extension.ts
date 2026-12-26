@@ -80,6 +80,13 @@ export function activate(context: ExtensionContext) {
     getEditors,
   });
 
+  // a failed scan is tried again on the next event
+  function refreshMarkers() {
+    markersTreeProvider.refreshAll().catch((error: unknown) => {
+      console.error("Inline Markers: refreshing the markers failed", error);
+    });
+  }
+
   // drops the per-document caches of a closed, deleted or renamed-away document
   function forgetDocument(uri: Uri) {
     better.removeForDocument(uri);
@@ -134,7 +141,7 @@ export function activate(context: ExtensionContext) {
         e.affectsConfiguration("files.exclude") ||
         e.affectsConfiguration("files.watcherExclude")
       ) {
-        void markersTreeProvider.refreshAll();
+        refreshMarkers();
       }
     }),
     languages.onDidChangeDiagnostics((e) => scheduleDiagnosticsUpdate(e.uris)),
@@ -146,7 +153,7 @@ export function activate(context: ExtensionContext) {
     watcher.onDidCreate((uri) => markersTreeProvider.refreshCreated(uri.toString())),
     watcher.onDidChange((uri) => markersTreeProvider.refreshComments(uri.toString())),
     watcher.onDidDelete((uri) => markersTreeProvider.removeComment(uri.toString())),
-    workspace.onDidChangeWorkspaceFolders(() => void markersTreeProvider.refreshAll()),
+    workspace.onDidChangeWorkspaceFolders(() => refreshMarkers()),
     workspace.onDidSaveTextDocument((doc) => {
       const uri = doc.uri.toString();
       if (workspace.getWorkspaceFolder(doc.uri)) markersTreeProvider.refreshComments(uri);
@@ -170,7 +177,7 @@ export function activate(context: ExtensionContext) {
       }
     }),
     commands.registerCommand("inline-markers.markers.refresh", () => {
-      void markersTreeProvider.refreshAll();
+      refreshMarkers();
     }),
   );
 
@@ -212,7 +219,7 @@ export function activate(context: ExtensionContext) {
       },
     ),
     commands.registerCommand("inline-markers.bookmark._jump", (bookmark: Bookmark) => {
-      bookmarkManager.jump(bookmark);
+      void bookmarkManager.jump(bookmark);
     }),
   );
 

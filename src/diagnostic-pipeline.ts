@@ -79,8 +79,9 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
 
     for (const [severity, gutter] of gutters.bySeverity) {
       const matched = gutterBySeverity.get(severity) ?? [];
+      // no hoverMessage: VS Code already shows the diagnostic when hovering its range
       const decorations: Decoration[] = gutterEnabled
-        ? matched.map((d) => ({ range: d.range, hoverMessage: d.message }))
+        ? matched.map((d) => ({ range: d.range }))
         : [];
       setDecorations(editor, gutter, decorations);
     }

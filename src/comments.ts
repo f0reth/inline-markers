@@ -9,7 +9,7 @@ import {
 } from "vscode";
 
 import { CommentScanConfig, readCommentScanConfig } from "./comment-config";
-import { isExcluded, ScanMatch } from "./comment-scanner";
+import { isPathExcluded, ScanMatch } from "./comment-scanner";
 import { Decoration, createDecorationSetter } from "./decoration-setter";
 import { scanDocument } from "./document-scan";
 
@@ -34,7 +34,7 @@ export function createBetterComments() {
 
   function analyzeDocument(doc: TextDocument): void {
     // match workspace-relative paths, as workspace.findFiles does for the same globs
-    if (isExcluded(workspace.asRelativePath(doc.uri, false), scanConfig.excludeRes)) {
+    if (isPathExcluded(workspace.asRelativePath(doc.uri, false), scanConfig.excludeRes)) {
       cache.delete(doc.uri.toString());
       return;
     }

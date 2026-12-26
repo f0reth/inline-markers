@@ -7,7 +7,10 @@ import { Decoration, createDecorationSetter } from "../decoration-setter";
 import { createDiagnosticLine } from "../diagnostic-line";
 import { createDiagnosticPipeline } from "../diagnostic-pipeline";
 
-type SentCall = { type: vscode.TextEditorDecorationType; decorations: Decoration[] };
+type SentCall = {
+  type: vscode.TextEditorDecorationType;
+  decorations: vscode.DecorationOptions[];
+};
 
 // records setDecorations calls; everything under test only uses document and setDecorations
 function makeEditor(document: vscode.TextDocument) {
@@ -15,7 +18,10 @@ function makeEditor(document: vscode.TextDocument) {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
   const editor = {
     document,
-    setDecorations: (type: vscode.TextEditorDecorationType, decorations: Decoration[]) => {
+    setDecorations: (
+      type: vscode.TextEditorDecorationType,
+      decorations: vscode.DecorationOptions[],
+    ) => {
       calls.push({ type, decorations });
     },
   } as unknown as vscode.TextEditor;
@@ -59,10 +65,23 @@ suite("createDecorationSetter", () => {
       [deco(2, "hover", "text")],
     ];
     for (const v of variants) set(editor, type, v);
+    const sent = (d: Decoration) => ({
+      ...d,
+      hoverMessage: new vscode.MarkdownString().appendText(d.hoverMessage!),
+    });
     assert.deepStrictEqual(
       calls.map((c) => c.decorations),
-      variants,
+      variants.map((v) => v.map(sent)),
     );
+  });
+
+  test("a hover message is sent as escaped text, and left out when there is none", () => {
+    const { set, editor, type, calls } = setup();
+    set(editor, type, [deco(1, "*a* `b`"), { range: new vscode.Range(2, 0, 2, 1) }]);
+    const [first, second] = calls[0].decorations;
+    assert.ok(first.hoverMessage instanceof vscode.MarkdownString);
+    assert.match(first.hoverMessage.value, /\\\*a\\\*.*\\`b\\`/);
+    assert.ok(!("hoverMessage" in second));
   });
 
   test("clearing is sent, and the same content is sent again afterwards", () => {
@@ -204,6 +223,21 @@ suite("Redraw suppression in the renderers", () => {
         take().map((c) => c.type),
         [gutter],
       );
+    } finally {
+      dispose();
+    }
+  });
+
+  test("pipeline: gutter icons have no hover, as VS Code shows the diagnostic itself", async () => {
+    const doc = await openDoc("const x = 1;");
+    const { editor, take, pipeline, addError, dispose } = setupPipeline(doc);
+    addError();
+
+    try {
+      pipeline.updateDiagnosticsOnly(editor);
+      const sent = take().flatMap((c) => c.decorations);
+      assert.strictEqual(sent.length, 1);
+      assert.ok(!("hoverMessage" in sent[0]));
     } finally {
       dispose();
     }

@@ -1,10 +1,16 @@
-import { Range, TextEditor, TextEditorDecorationType } from "vscode";
+import {
+  DecorationOptions,
+  MarkdownString,
+  Range,
+  TextEditor,
+  TextEditorDecorationType,
+} from "vscode";
 
 // The subset of DecorationOptions this extension uses. sameDecoration compares every field here,
 // so a new field must be added to both.
 export interface Decoration {
   range: Range;
-  hoverMessage?: string;
+  hoverMessage?: string; // plain text, shown as written
   renderOptions?: { after: { contentText: string } };
 }
 
@@ -23,6 +29,12 @@ function sameDecoration(a: Decoration, b: Decoration): boolean {
 
 function sameDecorations(a: readonly Decoration[], b: readonly Decoration[]): boolean {
   return a.length === b.length && a.every((d, i) => sameDecoration(d, b[i]));
+}
+
+// VS Code reads a string hoverMessage as Markdown, so the text is escaped
+function toOptions({ hoverMessage, ...rest }: Decoration): DecorationOptions {
+  if (hoverMessage === undefined) return rest;
+  return { ...rest, hoverMessage: new MarkdownString().appendText(hoverMessage) };
 }
 
 // editor.setDecorations that skips resending non-empty decorations the editor already shows.
@@ -50,7 +62,7 @@ export function createDecorationSetter() {
       return;
     }
 
-    editor.setDecorations(type, decorations);
+    editor.setDecorations(type, decorations.map(toOptions));
     byType.set(type, { version, decorations });
   };
 }

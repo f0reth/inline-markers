@@ -10,6 +10,7 @@ import {
   TextEditorDecorationType,
   Uri,
   window,
+  workspace,
 } from "vscode";
 
 import { createDebouncer } from "./debounce";
@@ -83,18 +84,15 @@ function sameLines(a: Bookmark[], b: Bookmark[]): boolean {
   return true;
 }
 
-function jump(bookmark: Bookmark): void {
-  void window.showTextDocument(Uri.parse(bookmark.uri), {
-    selection: new Selection(new Position(bookmark.line, 0), new Position(bookmark.line, 0)),
-  });
-}
+const DELETE_ACTION = "Delete Bookmark";
 
 type BookmarkContext = Pick<ExtensionContext, "asAbsolutePath" | "workspaceState">;
 
 export interface BookmarkDeps {
   // the editors whose gutter is redrawn after a mutation
   getEditors: () => readonly TextEditor[];
-  showWarning?: (message: string) => void;
+  // may return the chosen action, or a promise of it
+  showWarning?: (message: string, ...actions: string[]) => unknown;
 }
 
 export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDeps) {
@@ -112,7 +110,8 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
   let writeChain: Promise<void> = Promise.resolve();
   let saveFailed = false;
   const showWarning =
-    deps.showWarning ?? ((message: string) => void window.showWarningMessage(message));
+    deps.showWarning ??
+    ((message: string, ...actions: string[]) => window.showWarningMessage(message, ...actions));
 
   function rebuildIndex(): void {
     index.clear();
@@ -209,6 +208,22 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
     await commit(bookmark.uri);
   }
 
+  // The bookmark of a file that cannot be opened is only deleted on request: the file may come back,
+  // e.g. by switching branches.
+  async function jump(bookmark: Bookmark): Promise<void> {
+    const uri = Uri.parse(bookmark.uri);
+    const position = new Position(bookmark.line, 0);
+    try {
+      await window.showTextDocument(uri, { selection: new Selection(position, position) });
+    } catch {
+      const action = await showWarning(
+        `Inline Markers: could not open ${workspace.asRelativePath(uri)}. The file may have been deleted or moved.`,
+        DELETE_ACTION,
+      );
+      if (action === DELETE_ACTION) await deleteBookmark(bookmark);
+    }
+  }
+
   // moves the bookmarks of a renamed file, or of every file below a renamed folder
   async function renameUri(oldUri: string, newUri: string): Promise<void> {
     if (!bookmarks.some((b) => under(b.uri, oldUri))) return;
@@ -234,7 +249,7 @@ export function createBookmarkManager(context: BookmarkContext, deps: BookmarkDe
       return;
     }
     const currentLine = editor.selection.active.line;
-    jump(fileBookmarks.find((b) => (b.line - currentLine) * dir > 0) ?? fileBookmarks[0]);
+    void jump(fileBookmarks.find((b) => (b.line - currentLine) * dir > 0) ?? fileBookmarks[0]);
   }
 
   function getBookmarkedLines(uri: Uri): Set<number> {

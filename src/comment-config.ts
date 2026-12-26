@@ -1,4 +1,4 @@
-import { window, workspace } from "vscode";
+import { window, workspace, WorkspaceConfiguration } from "vscode";
 
 import { compileGlobs, compileMatcher, Matcher } from "./comment-scanner";
 import { DEFAULT_EXCLUDE, DEFAULT_TAGS } from "./configurations";
@@ -13,17 +13,27 @@ export interface CommentScanConfig {
   excludeGlobs: string[];
 }
 
+// The array set for key, or the default: any other value (null, a string) would stop the extension.
+function readArray<T>(config: WorkspaceConfiguration, key: string, defaults: T[]): T[] {
+  const value = config.get<T[]>(key, defaults);
+  if (Array.isArray(value)) return value;
+  void window.showWarningMessage(
+    `Inline Markers: inline-markers.comments.${key} must be an array. Using the default value.`,
+  );
+  return defaults;
+}
+
 export function readCommentScanConfig(): CommentScanConfig {
   const config = workspace.getConfiguration("inline-markers.comments");
   // an invalid pattern must not stop the extension: report it and go on with the others
-  const exclude = compileGlobs(config.get("exclude", DEFAULT_EXCLUDE));
+  const exclude = compileGlobs(readArray<unknown>(config, "exclude", DEFAULT_EXCLUDE));
   if (exclude.invalid.length > 0) {
     void window.showWarningMessage(
       `Inline Markers: ignored invalid patterns in inline-markers.comments.exclude: ${exclude.invalid.join(", ")}`,
     );
   }
   return {
-    matcher: compileMatcher(config.get("tags", DEFAULT_TAGS)),
+    matcher: compileMatcher(readArray(config, "tags", DEFAULT_TAGS)),
     multiline: config.get("multilineComments", true),
     excludeRes: exclude.res,
     excludeGlobs: exclude.valid,

@@ -28,8 +28,21 @@ export interface Matcher {
   blockInner: RegExp;
 }
 
-// strips trailing block-comment closers (*/, -->) from a single-line message
-const TRAIL_RE = /(?:\s*\*+\/|\s*-->)\s*$/;
+// strips trailing block-comment closers (*/, -->) from a single-line message. It only starts at
+// the first of several spaces: starting at each of them is quadratic on long runs.
+const TRAIL_RE = /(?<!\s)\s*(?:\*+\/|-->)\s*$/;
+
+// what comes before the "//" of a URL: https://, file:///, url(//cdn.example.com)
+const URL_PREFIX = "(?::|\\burl\\()\\/{0,2}";
+
+// `#` or `--` opening a comment, see OPENERS
+const HASH_OR_DASHES = "(?<![^\\s;])(?:#+|-{2,})(?=[ \\t])";
+
+// Opening delimiters of a comment. `#` and `--` are common in code (#private, CSS ids and variables,
+// i--), so they need a line start, a space or a ";" before them and a space after them; a run of them
+// (`##`, `---`) is one delimiter. `//` is not a comment in a URL.
+// `(?!\*)` keeps the second star of `/**` in the delimiter, so it is never read as a "*" tag.
+const OPENERS = [`(?<!${URL_PREFIX})\\/\\/`, HASH_OR_DASHES, "<!--+", "\\/\\*+(?!\\*)"].join("|");
 
 // a tag is a "word" tag when it begins with a letter or digit of any script (e.g. TODO, 要確認),
 // as opposed to a "symbol" tag (e.g. !, ?, *)
@@ -87,18 +100,15 @@ export function compileMatcher(configuredTags: TagConfig[]): Matcher {
   // the same char appears in the prefix decoration).
   // It stops at the tag: scanText finds the end itself, because reading to the end of the line
   // for every comment is quadratic on minified files.
-  // `(?!\*)` keeps the second star of `/**` in the delimiter, so it is never read as a "*" tag.
-  const singleLine = new RegExp(
-    `(?:\\/\\/|#|--|<!--|\\/\\*+(?!\\*))[ \\t*!?]*[ \\t]*(?:${singleBranches})`,
-    "igd",
-  );
+  const singleLine = new RegExp(`(?:${OPENERS})[ \\t*!?]*(?:${singleBranches})`, "igd");
   // a leading star is always the line's decoration, never a "*" tag (`* * note` has both)
   const blockInner = new RegExp(
     `^[ \\t]*(?:\\*[ \\t]*|(?![ \\t*]))(?:${innerBranches})[ \\t]*(.*)`,
     "gimd",
   );
-  // opening delimiter of a block comment; findBlocks looks for the closer
-  const block = /(?<=^|[ \t])\/\*\*?/gm;
+  // opening delimiter of a block comment; findBlocks looks for the closer. It may follow opening
+  // punctuation, as in JSX `{/*`, but not a word, "/" or "*": `src/**` is a path.
+  const block = /(?<=^|[ \t{([,;=])\/\*\*?/gm;
 
   return { tags, isWord, anyWord, singleLine, block, blockInner };
 }
@@ -201,6 +211,8 @@ function createEnclosingFinder<T extends CommentSpan>(comments: readonly T[]) {
 // it. The expressions of a template literal are code, only its text is a string. Multi-line literals are
 // not recognized. Offsets must be passed in ascending order: the position within the line is kept
 // between calls so that a long line is walked once.
+// endAt: the offset just after the literal containing `offset`, or -1 when it is not in a literal.
+// inLineComment: whether the offset last passed to endAt is inside a `//`, `#` or `--` comment.
 // blocks, htmlComments: the comments starting before the line of the offset, in ascending order.
 function createStringFinder(
   text: string,
@@ -217,9 +229,17 @@ function createStringFinder(
   let pos = 0;
   let commentClose = -1; // closer on this line of the block or HTML comment around pos, or -1
   let commentEnd = -1; // offset just after that closer
+  let lineComment = false; // whether a line comment starts before pos on this line
   // the template literals whose expressions are around pos, innermost last
   const templates: { close: number; braces: number }[] = [];
   const unclosed = new Set<string>(); // delimiters with no closer left on this line
+  // sticky: tested at pos
+  const lineCommentRe = new RegExp(`(?<!${URL_PREFIX})\\/\\/|${HASH_OR_DASHES}`, "iy");
+
+  function opensLineComment(): boolean {
+    lineCommentRe.lastIndex = pos;
+    return lineCommentRe.test(text);
+  }
 
   function opensString(at: number): boolean {
     if (text[at] !== "'" || !isWordChar(text[at - 1])) return true;
@@ -318,21 +338,22 @@ function createStringFinder(
   }
 
   // handles the slash at pos: moves pos to the end of a regex literal that ends before offset, or
-  // notes the closer of a block comment
+  // notes the closer of a block comment or the start of a line comment
   function readSlash(offset: number) {
     const next = text[pos + 1];
     if (next === "*") {
       enterComment(blockCloserAt(pos + 2), 2);
       pos++;
-    } else if (next !== "/" && !unclosed.has("/") && opensRegex(pos)) {
+    } else if (next === "/") {
+      if (opensLineComment()) lineComment = true;
+    } else if (!unclosed.has("/") && opensRegex(pos)) {
       const close = findRegexClose(pos);
       if (close < 0) unclosed.add("/");
       else if (close < offset) pos = close;
     }
   }
 
-  // the offset just after the literal containing `offset`, or -1 when it is not in a literal
-  return (offset: number): number => {
+  function endAt(offset: number): number {
     const at = positionAt(lineStarts, offset).line;
     if (at !== line) {
       line = at;
@@ -341,6 +362,7 @@ function createStringFinder(
       unclosed.clear();
       templates.length = 0;
       commentClose = -1;
+      lineComment = false;
       const block = blockAround(pos);
       const htmlComment = htmlCommentAround(pos);
       if (block) enterComment(block.close, 2);
@@ -357,7 +379,9 @@ function createStringFinder(
       const template = commentClose < 0 ? templates.at(-1) : undefined;
       if (c === "\\") pos++;
       else if (c === "/" && commentClose < 0) readSlash(offset);
-      else if (c === "<" && commentClose < 0 && text.startsWith("<!--", pos)) {
+      else if ((c === "#" || c === "-") && commentClose < 0) {
+        if (!template && opensLineComment()) lineComment = true;
+      } else if (c === "<" && commentClose < 0 && text.startsWith("<!--", pos)) {
         enterComment(htmlCloserAt(pos + 4), 3);
         pos += 3;
       } else if (c === "`" && commentClose < 0 && !unclosed.has(c)) {
@@ -390,7 +414,9 @@ function createStringFinder(
       pos++;
     }
     return -1;
-  };
+  }
+
+  return { endAt, inLineComment: () => lineComment };
 }
 
 function findHtmlComments(text: string): CommentSpan[] {
@@ -405,8 +431,7 @@ function findHtmlComments(text: string): CommentSpan[] {
   return comments;
 }
 
-// the block comments of the text, leaving out delimiters inside string literals and on lines that
-// are a line comment
+// the block comments of the text, leaving out delimiters inside string literals and line comments
 function findBlocks(
   text: string,
   lineStarts: number[],
@@ -414,22 +439,17 @@ function findBlocks(
   htmlComments: readonly CommentSpan[],
 ): Block[] {
   const blocks: Block[] = [];
-  const stringEndAt = createStringFinder(text, lineStarts, blocks, htmlComments);
-  const lineCommentRe = /[ \t]*\/\//y;
+  const strings = createStringFinder(text, lineStarts, blocks, htmlComments);
   const closerAt = createCloserFinder(text, "*/");
   blockRe.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = blockRe.exec(text)) !== null) {
     const start = m.index;
-    const { line } = positionAt(lineStarts, start);
-    lineCommentRe.lastIndex = lineStarts[line];
-    // the code after a block that is closed on this line may be anything
-    const afterBlock = blocks.length > 0 && blocks[blocks.length - 1].close >= lineStarts[line];
-    if (!afterBlock && lineCommentRe.test(text)) {
-      blockRe.lastIndex = lineStarts[line + 1] ?? text.length;
+    const stringEnd = strings.endAt(start);
+    if (strings.inLineComment()) {
+      blockRe.lastIndex = lineStarts[positionAt(lineStarts, start).line + 1] ?? text.length;
       continue;
     }
-    const stringEnd = stringEndAt(start);
     if (stringEnd >= 0) {
       blockRe.lastIndex = stringEnd; // a real comment may follow the string
       continue;
@@ -462,7 +482,7 @@ export function scanText(text: string, matcher: Matcher, multiline: boolean): Sc
   slre.lastIndex = 0;
   const htmlComments = findHtmlComments(text);
   const blocks = findBlocks(text, lineStarts, matcher.block, htmlComments);
-  const stringEndAt = createStringFinder(text, lineStarts, blocks, htmlComments);
+  const strings = createStringFinder(text, lineStarts, blocks, htmlComments);
   const blockAround = createEnclosingFinder(blocks);
   const blockCloserAt = createCloserFinder(text, "*/");
   const htmlCloserAt = createCloserFinder(text, "-->");
@@ -477,7 +497,7 @@ export function scanText(text: string, matcher: Matcher, multiline: boolean): Sc
         continue;
       }
     }
-    const stringEnd = stringEndAt(m.index);
+    const stringEnd = strings.endAt(m.index);
     if (stringEnd >= 0) {
       slre.lastIndex = stringEnd; // a real comment may follow the string
       continue;
@@ -547,7 +567,7 @@ export function scanText(text: string, matcher: Matcher, multiline: boolean): Sc
   return results;
 }
 
-// converts a VS Code-style glob (** * ? {a,b}) into an anchored RegExp. Paths are matched
+// converts a VS Code-style glob (** * ? {a,b} [a-z] [!a]) into an anchored RegExp. Paths are matched
 // with forward slashes. Callers pass workspace-relative paths (workspace.asRelativePath) so
 // that a pattern such as `src/gen/**` behaves the same as in workspace.findFiles' exclude.
 export function globToRegExp(glob: string): RegExp {
@@ -573,6 +593,14 @@ export function globToRegExp(glob: string): RegExp {
     } else if (c === "?") {
       re += "[^/]";
       i += 1;
+    } else if (c === "[") {
+      const negated = g[i + 1] === "!" || g[i + 1] === "^";
+      const start = i + (negated ? 2 : 1);
+      const close = g.indexOf("]", start + 1); // a "]" right after the opening is part of the class
+      if (close < 0) throw new SyntaxError(`Unclosed "[" in glob pattern: ${glob}`);
+      const chars = g.slice(start, close).replace(/[\]\\^[]/g, "\\$&");
+      re += `(?!/)[${negated ? "^" : ""}${chars}]`; // never matches a separator, like * and ?
+      i = close + 1;
     } else if (c === "{") {
       re += "(?:";
       depth += 1;
@@ -620,4 +648,17 @@ export function compileGlobs(globs: readonly unknown[]): {
 export function isExcluded(path: string, excludeRes: RegExp[]): boolean {
   const p = path.replace(/\\/g, "/");
   return excludeRes.some((re) => re.test(p));
+}
+
+// like isExcluded, but a pattern that matches a folder also excludes everything below it, as in
+// workspace.findFiles
+export function isPathExcluded(path: string, excludeRes: RegExp[]): boolean {
+  let p = path.replace(/\\/g, "/");
+  while (p) {
+    if (isExcluded(p, excludeRes)) return true;
+    const slash = p.lastIndexOf("/");
+    if (slash < 0) break;
+    p = p.slice(0, slash);
+  }
+  return false;
 }

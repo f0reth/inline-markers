@@ -2,7 +2,9 @@ import * as assert from "node:assert";
 
 import * as vscode from "vscode";
 
+import { readCommentScanConfig } from "../comment-config";
 import { createBetterComments, ScanMatch } from "../comments";
+import { DEFAULT_EXCLUDE, DEFAULT_TAGS } from "../configurations";
 
 // default tag order: TODO=0, FIXME=1, !=2, ?=3, *=4
 suite("BetterComments — API surface", () => {
@@ -30,6 +32,51 @@ suite("BetterComments — API surface", () => {
     assert.strictEqual(cfg.excludeRes.length, cfg.excludeGlobs.length);
     bc.dispose();
   });
+});
+
+suite("BetterComments — settings", () => {
+  async function withSetting(key: string, value: unknown, run: () => Promise<void> | void) {
+    const config = vscode.workspace.getConfiguration("inline-markers.comments");
+    const previous = config.inspect(key)?.globalValue;
+    try {
+      await config.update(key, value, vscode.ConfigurationTarget.Global);
+      await run();
+    } finally {
+      await config.update(key, previous, vscode.ConfigurationTarget.Global);
+    }
+  }
+
+  for (const value of [null, "TODO", {}]) {
+    test(`tags: ${JSON.stringify(value)} falls back to the default tags`, () =>
+      withSetting("tags", value, () => {
+        const { matcher } = readCommentScanConfig();
+        assert.deepStrictEqual(matcher.tags, DEFAULT_TAGS);
+      }));
+  }
+
+  test("exclude: a value that is not an array falls back to the default", () =>
+    withSetting("exclude", "**/*.ts", () => {
+      assert.deepStrictEqual(readCommentScanConfig().excludeGlobs, DEFAULT_EXCLUDE);
+    }));
+
+  test("exclude: a folder pattern also excludes the files below it", () =>
+    withSetting("exclude", ["**/generated"], async () => {
+      const bc = createBetterComments();
+      const open = (path: string) =>
+        vscode.workspace.openTextDocument(vscode.Uri.parse(`untitled:${path}`));
+      for (const [path, count] of [
+        ["/a/generated/g.ts", 0],
+        ["/a/other/g.ts", 1],
+      ] as const) {
+        const doc = await open(path);
+        const edit = new vscode.WorkspaceEdit();
+        edit.insert(doc.uri, new vscode.Position(0, 0), "// TODO: a");
+        await vscode.workspace.applyEdit(edit);
+        bc.analyzeDocument(doc);
+        assert.strictEqual(bc.getTagMatches(doc.uri).length, count, path);
+      }
+      bc.dispose();
+    }));
 });
 
 suite("BetterComments — lifecycle", () => {

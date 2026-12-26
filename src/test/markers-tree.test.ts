@@ -697,6 +697,74 @@ suite("markers-tree — incremental refresh", () => {
     assert.deepStrictEqual(labels(), ["L1: after"]);
   });
 
+  for (const [name, notify] of [
+    ["change", (p: Provider) => p.refreshComments("file:///a.ts")],
+    ["creation", (p: Provider) => p.refreshCreated("file:///a.ts")],
+    ["deletion", (p: Provider) => p.removeComment("file:///a.ts")],
+    ["bookmark change", (p: Provider) => p.refreshBookmarks()],
+  ] as const) {
+    test(`a ${name} after a failed scan rescans everything`, async () => {
+      let findFiles = () => Promise.resolve<vscode.Uri[]>([]);
+      const provider = createMarkersTreeProvider({
+        getBookmarks: () => [],
+        getBookmarksForUri: () => [],
+        getScanConfig: readCommentScanConfig,
+        findFiles: () => findFiles(),
+        readText: () => Promise.resolve("// TODO: a"),
+      });
+      await show(provider);
+      findFiles = () => Promise.reject(new Error("findFiles failed"));
+      await assert.rejects(provider.refreshAll(), /findFiles failed/);
+
+      findFiles = () => Promise.resolve([vscode.Uri.parse("file:///b.ts")]);
+      const done = waitForRefresh(provider);
+      notify(provider);
+      await done;
+      assert.deepStrictEqual(files(provider), ["file:///b.ts"]);
+    });
+  }
+
+  test("scans that keep failing leave no unhandled rejection, and a later event recovers", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      if (reason instanceof Error && reason.message === "findFiles failed") unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let failing = true;
+      let scans = 0;
+      const provider = createMarkersTreeProvider({
+        getBookmarks: () => [],
+        getBookmarksForUri: () => [],
+        getScanConfig: readCommentScanConfig,
+        findFiles: () => {
+          scans++;
+          return failing
+            ? Promise.reject(new Error("findFiles failed"))
+            : Promise.resolve([vscode.Uri.parse("file:///b.ts")]);
+        },
+        readText: () => Promise.resolve("// TODO: a"),
+      });
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+      provider.setVisible(true);
+      await settle();
+      for (let i = 0; i < 2; i++) {
+        provider.refreshComments("file:///a.ts");
+        await settle();
+      }
+      assert.strictEqual(scans, 3);
+      assert.deepStrictEqual(unhandled, []);
+
+      failing = false;
+      const done = waitForRefresh(provider);
+      provider.refreshComments("file:///a.ts");
+      await done;
+      assert.deepStrictEqual(files(provider), ["file:///b.ts"]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
   test("hidden bookmark and repeated save events read only affected files", async () => {
     const reads: string[] = [];
     const provider = createMarkersTreeProvider({

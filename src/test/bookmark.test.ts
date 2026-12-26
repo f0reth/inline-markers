@@ -702,3 +702,36 @@ suite("BookmarkManager — failed writes", () => {
     mgr.dispose();
   });
 });
+
+suite("BookmarkManager — jump to a missing file", () => {
+  const missing = vscode.Uri.file("/inline-markers-test/missing.ts").toString();
+
+  async function jump(choice: string | undefined) {
+    const shown: string[][] = [];
+    const mgr = createBookmarkManager(makeContext(), {
+      getEditors: () => [],
+      showWarning: (...args) => {
+        shown.push(args);
+        return Promise.resolve(choice);
+      },
+    });
+    await mgr.toggle(missing, 1);
+    await mgr.toggle(missing, 2);
+    await mgr.jump(mgr.getBookmarks()[0]);
+    const lines = mgr.getBookmarks().map((b) => b.line);
+    mgr.dispose();
+    return { shown, lines };
+  }
+
+  test("warns, and keeps the bookmark when the warning is dismissed", async () => {
+    const { shown, lines } = await jump(undefined);
+    assert.strictEqual(shown.length, 1);
+    assert.match(shown[0][0], /missing\.ts/);
+    assert.strictEqual(shown[0][1], "Delete Bookmark");
+    assert.deepStrictEqual(lines, [1, 2]);
+  });
+
+  test("deletes only that bookmark on request", async () => {
+    assert.deepStrictEqual((await jump("Delete Bookmark")).lines, [2]);
+  });
+});

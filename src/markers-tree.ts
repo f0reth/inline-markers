@@ -19,7 +19,14 @@ import {
 } from "vscode";
 
 import { CommentScanConfig } from "./comment-config";
-import { compileGlobs, detach, isExcluded, ScanMatch, scanText } from "./comment-scanner";
+import {
+  compileGlobs,
+  detach,
+  isExcluded,
+  isPathExcluded,
+  ScanMatch,
+  scanText,
+} from "./comment-scanner";
 import { scanDocument } from "./document-scan";
 import { Bookmark } from "./types";
 import { createUnderAny, under } from "./uri";
@@ -263,17 +270,6 @@ async function hasExcludingSibling(uri: Uri, path: string, conditional: Conditio
   return false;
 }
 
-function matchesPath(path: string, patterns: RegExp[]) {
-  // A directory excluded by findFiles also excludes all its descendants.
-  while (path) {
-    if (isExcluded(path, patterns)) return true;
-    const slash = path.lastIndexOf("/");
-    if (slash < 0) break;
-    path = path.slice(0, slash);
-  }
-  return false;
-}
-
 function relativePath(uri: Uri) {
   return workspace.asRelativePath(uri, false).replaceAll("\\", "/");
 }
@@ -399,13 +395,13 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
   ): Promise<void> {
     const path = relativePath(target);
     if (
-      matchesPath(path, excludes) ||
+      isPathExcluded(path, excludes) ||
       (await hasExcludingSibling(target, path, conditionalExcludes))
     ) {
       commentCache.delete(uri);
       return;
     }
-    if (matchesPath(path, watcherExcludes)) unwatched = true;
+    if (isPathExcluded(path, watcherExcludes)) unwatched = true;
     rescanOnClose.delete(uri);
     tooLarge.delete(uri);
     let source: TextDocument | string | undefined | null;
@@ -438,7 +434,7 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
 
   async function collectCreated(uri: string, files: Map<string, Uri>) {
     const target = Uri.parse(uri);
-    if (matchesPath(relativePath(target), excludes)) return;
+    if (isPathExcluded(relativePath(target), excludes)) return;
     let type: FileType;
     try {
       ({ type } = await workspace.fs.stat(target));
@@ -561,6 +557,21 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     return running;
   }
 
+  // for events, which have no caller to report a failure to: the next one tries again
+  function flushInBackground() {
+    flush()?.catch((error: unknown) => {
+      console.error("Inline Markers: updating the markers failed", error);
+    });
+  }
+
+  // Whether a full scan is due, which makes a single update pointless. Starts it if it is not running
+  // yet: after a failed scan, the next event is what tries again.
+  function deferToFullScan() {
+    if (!fullScan) return false;
+    flushInBackground(); // clears fullScan when it starts the scan
+    return true;
+  }
+
   async function refreshAll(): Promise<void> {
     fullScan = true;
     if (_visible) await flush();
@@ -570,22 +581,22 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     _visible = v;
     if (!v) return;
     if (unwatched) fullScan = true;
-    if (pending()) void flush();
+    if (pending()) flushInBackground();
     else if (!running) _fire();
   }
 
   function refreshBookmarks(uri?: string): void {
-    if (fullScan) return;
+    if (deferToFullScan()) return;
     if (uri === undefined) allBookmarks = true;
     else pendingBookmarks.add(uri);
-    void flush();
+    flushInBackground();
   }
 
   function refreshComments(uri: string): void {
-    if (fullScan) return;
+    if (deferToFullScan()) return;
     changes.add(uri);
     if (getBookmarksForUri(uri).length) pendingBookmarks.add(uri);
-    void flush();
+    flushInBackground();
   }
 
   function documentOpened(uri: string): void {
@@ -600,23 +611,23 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
   }
 
   function refreshCreated(uri: string): void {
-    if (fullScan) return;
+    if (deferToFullScan()) return;
     created.add(uri);
     for (const bookmark of getBookmarks()) {
       if (under(bookmark.uri, uri)) pendingBookmarks.add(bookmark.uri);
     }
-    void flush();
+    flushInBackground();
   }
 
   function removeComment(uri: string): void {
-    if (fullScan) return;
+    if (deferToFullScan()) return;
     for (const set of [changes, created, pendingBookmarks]) {
       for (const key of set) {
         if (under(key, uri)) set.delete(key);
       }
     }
     removed.add(uri);
-    void flush();
+    flushInBackground();
   }
 
   function _getBookmarkFiles(): MarkersTreeNode[] {

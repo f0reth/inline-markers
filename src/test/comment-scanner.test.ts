@@ -6,6 +6,7 @@ import {
   detach,
   globToRegExp,
   isExcluded,
+  isPathExcluded,
   isWordTag,
   scanText,
   ScanMatch,
@@ -244,6 +245,20 @@ suite("comment-scanner — globToRegExp", () => {
     assert.ok(!re.test("a.ts"));
   });
 
+  test("character classes match one character of a segment", () => {
+    assert.ok(globToRegExp("**/*.[ch]").test("a/x.c"));
+    assert.ok(!globToRegExp("**/*.[ch]").test("a/x.d"));
+    assert.ok(globToRegExp("v[0-9]").test("v1"));
+    assert.ok(!globToRegExp("v[0-9]").test("va"));
+    for (const negated of ["x[!a]y", "x[^a]y"]) {
+      assert.ok(globToRegExp(negated).test("xby"));
+      assert.ok(!globToRegExp(negated).test("xay"));
+      assert.ok(!globToRegExp(negated).test("x/y"));
+    }
+    assert.ok(globToRegExp("x[]^]").test("x]"));
+    assert.ok(globToRegExp("*.{[ch],ts}").test("a.h"));
+  });
+
   test("regex special characters are treated literally", () => {
     const re = globToRegExp("a.b");
     assert.ok(re.test("a.b"));
@@ -262,6 +277,14 @@ suite("comment-scanner — isExcluded", () => {
     assert.strictEqual(isExcluded("/p/readme.md", res), true);
     assert.strictEqual(isExcluded("/p/a.mdx", res), true);
     assert.strictEqual(isExcluded("/p/a.ts", res), false);
+  });
+
+  test("isPathExcluded also excludes the files below a matching folder", () => {
+    const res = [globToRegExp("**/generated")];
+    assert.strictEqual(isPathExcluded("a/generated/deep/g.ts", res), true);
+    assert.strictEqual(isPathExcluded("a\\generated\\g.ts", res), true);
+    assert.strictEqual(isPathExcluded("a/generated.ts", res), false);
+    assert.strictEqual(isPathExcluded("/a/g.ts", res), false);
   });
 
   test("empty glob list excludes nothing", () => {
@@ -437,9 +460,15 @@ suite("comment-scanner — comment boundaries", () => {
 
 suite("comment-scanner — compileGlobs", () => {
   test("invalid patterns are set aside and the others compiled", () => {
-    const { res, valid, invalid } = compileGlobs(["src/{foo", "**/*.md", null]);
+    const { res, valid, invalid } = compileGlobs([
+      "src/{foo",
+      "src/[foo",
+      "[z-a]",
+      "**/*.md",
+      null,
+    ]);
     assert.deepStrictEqual(valid, ["**/*.md"]);
-    assert.deepStrictEqual(invalid, ["src/{foo", "null"]);
+    assert.deepStrictEqual(invalid, ["src/{foo", "src/[foo", "[z-a]", "null"]);
     assert.strictEqual(isExcluded("a.md", res), true);
   });
 });
@@ -518,5 +547,115 @@ suite("comment-scanner — anyWord", () => {
     const { anyWord } = compileMatcher([{ tag: "C++", color: "#fff" }]);
     assert.strictEqual(anyWord.test("// c++ note"), true);
     assert.strictEqual(anyWord.test("// CCC"), false);
+  });
+});
+
+suite("comment-scanner — opening delimiters", () => {
+  const messages = (text: string, multiline = true) => scan(text, multiline).map((x) => x.message);
+
+  for (const code of [
+    "i-- * 2",
+    "i-- ? a : b",
+    "this.#todo = 1",
+    "#todo { }",
+    "var(--todo-color)",
+    "see https://todo.example.com",
+    "see file:///todo/a.ts",
+    "#TODO",
+    "--TODO",
+    "#! note",
+    "x=1# TODO",
+    "case 1:// TODO",
+  ]) {
+    test(`${code} is not a comment`, () => assert.deepStrictEqual(messages(code), []));
+  }
+
+  for (const comment of [
+    "# TODO",
+    "#\tTODO",
+    "-- TODO",
+    "x = 1 # TODO",
+    "SELECT 1;-- TODO",
+    "## TODO",
+    "--- TODO",
+    "//TODO",
+    "/// TODO",
+    "x=1;//TODO",
+    "/*TODO*/",
+    "<!--TODO-->",
+    "<!--- TODO --->",
+  ]) {
+    test(`${comment} is a comment`, () => assert.strictEqual(scan(comment).length, 1));
+  }
+
+  test("a run of # or - is one delimiter", () => {
+    assert.strictEqual(scan("## TODO: a")[0].range.startCharacter, 0);
+    assert.strictEqual(scan("x --- TODO: a")[0].range.startCharacter, 2);
+  });
+
+  test("a multi-line block may follow opening punctuation", () => {
+    assert.deepStrictEqual(messages("<div>{/*\n  TODO: a\n*/}</div>"), ["a"]);
+    for (const before of ["foo(", "[", "a,", "a;", "a="]) {
+      assert.deepStrictEqual(messages(`${before}/*\n  TODO: a\n*/`), ["a"], before);
+    }
+  });
+
+  test("a path is not the start of a block", () => {
+    for (const path of ["src/**", "src/*", "**/*"]) {
+      assert.deepStrictEqual(messages(`${path}\nTODO: code\n/* b */`), [], path);
+    }
+  });
+
+  test("/* in a trailing line comment does not open a block", () => {
+    const text = "foo(); // src /* files\n  ? b\n// TODO: a\n/* c */";
+    assert.deepStrictEqual(messages(text), ["a"]);
+    assert.deepStrictEqual(messages(text, false), ["a"]);
+    assert.deepStrictEqual(messages("/* a */ f(); // src /* files\n  ? b\n/* c */"), []);
+  });
+
+  test("/* in a # or -- comment does not open a block", () => {
+    for (const comment of ["-- docs /*", "# docs /*", "x = 1 ## docs /*", "SELECT 1;-- docs /*"]) {
+      assert.deepStrictEqual(messages(`${comment}\n  ? 'key';\n/* end */`), [], comment);
+    }
+  });
+
+  test("# and -- that do not start a comment do not hide the start of a block", () => {
+    for (const before of [
+      "i--;",
+      "#id,",
+      "a { color: var(--x); }",
+      'f("# a");',
+      "`# ${a} -- b`;",
+    ]) {
+      assert.deepStrictEqual(messages(`${before} /*\n  TODO: a\n*/`), ["a"], before);
+    }
+  });
+
+  test("a protocol-relative URL is not a comment", () => {
+    const css = "a { background: url(//todo.example.com/a.png); } /* FIXME: repair */";
+    assert.deepStrictEqual(messages(css), ["repair"]);
+    assert.deepStrictEqual(messages("foo(// TODO: a"), ["a"]);
+    assert.deepStrictEqual(messages("curl(// TODO: a"), ["a"]);
+  });
+
+  test("// in a string, regex or URL does not hide the start of a block", () => {
+    for (const before of [
+      'f("a // b");',
+      "s.split(/[//]/);",
+      "see https://example.com",
+      "see file:///a",
+      "a { b: url(//example.com/a.png); }",
+    ]) {
+      assert.deepStrictEqual(messages(`${before} /*\n  TODO: a\n*/`), ["a"], before);
+    }
+  });
+
+  test("long runs of spaces are scanned in linear time", () => {
+    const spaces = " ".repeat(200_000); // took over 20 seconds when quadratic
+    const start = performance.now();
+    assert.deepStrictEqual(messages(`//${spaces}x`), []);
+    assert.deepStrictEqual(messages(`// TODO: a${spaces}b`), [`a${spaces}b`]);
+    const ms = performance.now() - start;
+    assert.ok(ms < 2000, `${ms}ms`);
   });
 });
