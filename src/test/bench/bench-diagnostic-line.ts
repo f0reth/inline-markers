@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 
 import { ILineOptions, createDiagnosticLine } from "../../diagnostic-line";
 import { BenchResult, measure, printResults } from "./stats";
-import { DIAG_LINE_SETTINGS } from "./utils";
+import { DIAG_LINE_SETTINGS, asFreshEditor } from "./utils";
 
 // perLine > 1 で同じ行に複数の診断を置き、collapseByLine の集約（concat / highest）を通す。
 function makeDiagnosticOpts(count: number, perLine: number): ILineOptions[] {
@@ -33,6 +33,10 @@ export async function runDiagnosticLineBench() {
   const run = async (label: string, opts: ILineOptions[]) => {
     results.push(
       await measure(`diagnostic-line updateForDoc+showLine (${label})`, () => {
+        diagLine.updateForTextDocument(uri, opts);
+        diagLine.showForEditor(asFreshEditor(editor));
+      }),
+      await measure(`diagnostic-line updateForDoc+showLine (${label}, unchanged)`, () => {
         diagLine.updateForTextDocument(uri, opts);
         diagLine.showForEditor(editor);
       }),

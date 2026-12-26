@@ -124,7 +124,7 @@ export function activate(context: ExtensionContext) {
         void markersTreeProvider.refreshAll();
       }
     }),
-    languages.onDidChangeDiagnostics(() => scheduleDiagnosticsUpdate()),
+    languages.onDidChangeDiagnostics((e) => scheduleDiagnosticsUpdate(e.uris)),
   );
 
   const watcher = workspace.createFileSystemWatcher("**/*");

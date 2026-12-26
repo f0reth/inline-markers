@@ -1,5 +1,4 @@
 import {
-  DecorationOptions,
   DecorationRangeBehavior,
   DiagnosticSeverity,
   Range,
@@ -11,6 +10,7 @@ import {
 } from "vscode";
 
 import { DEFAULT_DIAGNOSTIC_LINE_SETTINGS } from "./configurations";
+import { Decoration, createDecorationSetter } from "./decoration-setter";
 import { DiagnosticCollapseMode, IDiagnosticLineSettings } from "./types";
 
 // the line-end Range is built when rendering, against the document as it is at that moment
@@ -88,6 +88,7 @@ function createDeco(bgColor: string, color: string) {
 export function createDiagnosticLine() {
   const lineDecorators = new Map<DiagnosticSeverity, TextEditorDecorationType>();
   const lineOpts = new Map<string, ILineOptions[]>();
+  const setDecorations = createDecorationSetter();
   // nothing is drawn until updateSettings() turns showLine on
   let settings: IDiagnosticLineSettings = { ...DEFAULT_DIAGNOSTIC_LINE_SETTINGS, showLine: false };
 
@@ -117,7 +118,7 @@ export function createDiagnosticLine() {
     const opts = lineOpts.get(editor.document.uri.toString());
     if (!opts) return;
 
-    const categorizedOpts = new Map<DiagnosticSeverity, DecorationOptions[]>();
+    const categorizedOpts = new Map<DiagnosticSeverity, Decoration[]>();
     for (const k of lineDecorators.keys()) categorizedOpts.set(k, []);
 
     const collapsed = collapseByLine(opts, settings.collapseMode);
@@ -138,7 +139,7 @@ export function createDiagnosticLine() {
     }
 
     for (const [severity, deco] of lineDecorators.entries()) {
-      editor.setDecorations(deco, categorizedOpts.get(severity)!);
+      setDecorations(editor, deco, categorizedOpts.get(severity)!);
     }
   }
 

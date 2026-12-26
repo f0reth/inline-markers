@@ -1,7 +1,8 @@
-import { DecorationOptions, Range, TextEditor, Uri, languages } from "vscode";
+import { Range, TextEditor, Uri, languages } from "vscode";
 
 import { createBetterComments } from "./comments";
 import { createDebouncer } from "./debounce";
+import { Decoration, createDecorationSetter } from "./decoration-setter";
 import { ILineOptions, createDiagnosticLine } from "./diagnostic-line";
 import { SplitDiagnosticInput, splitDiagnostics } from "./diagnostic-split";
 import { createGutterDecorators } from "./gutter";
@@ -16,8 +17,6 @@ export interface PipelineDeps {
   getActiveEditor: () => TextEditor | undefined;
 }
 
-const EMPTY_DECO_OPTS: DecorationOptions[] = [];
-
 // 振り分け対象の診断。severity / startLine で splitDiagnostics が振り分け、
 // range / message は呼び出し側が DecorationOptions / ILineOptions を組むために透過させる。
 interface DiagnosticItem extends SplitDiagnosticInput {
@@ -25,12 +24,17 @@ interface DiagnosticItem extends SplitDiagnosticInput {
   message: string;
 }
 
+// Lowercases the path before toString(), which percent-encodes non-ASCII characters and would
+// hide their case ("Ä" → "%C3%84", "ä" → "%C3%A4"). VS Code builds its diagnostic keys the same way.
+const looseUriKey = (uri: Uri) => uri.with({ path: uri.path.toLowerCase() }).toString();
+
 // extension.ts の診断更新パイプライン（ガター + インライン行 + コメント）をまとめたファクトリ。
 // 振り分けの中核は純粋関数 splitDiagnostics に委譲し、ここは VS Code API への配線に徹する。
 // 状態（2 つのデバウンサ）はクロージャに閉じ込め、
 // 外部依存（gutters / diagLine / better / ブックマーク / enabled フラグ / アクティブエディタ）は注入する。
 export function createDiagnosticPipeline(deps: PipelineDeps) {
   const { gutters, diagLine, better, getBookmarkedLines } = deps;
+  const setDecorations = createDecorationSetter();
 
   function updateDiagnosticsOnly(editor: TextEditor | undefined) {
     if (!editor) return;
@@ -57,10 +61,10 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
 
     for (const [severity, gutter] of gutters.bySeverity) {
       const matched = gutterBySeverity.get(severity) ?? [];
-      const decorations: DecorationOptions[] = gutterEnabled
+      const decorations: Decoration[] = gutterEnabled
         ? matched.map((d) => ({ range: d.range, hoverMessage: d.message }))
-        : EMPTY_DECO_OPTS;
-      editor.setDecorations(gutter, decorations);
+        : [];
+      setDecorations(editor, gutter, decorations);
     }
 
     if (diagLineEnabled) {
@@ -93,7 +97,16 @@ export function createDiagnosticPipeline(deps: PipelineDeps) {
     updateDebouncer.schedule();
   };
 
-  const scheduleDiagnosticsUpdate = () => diagDebouncer.schedule();
+  // changedUris: the documents whose diagnostics changed. Only the active one is drawn, and
+  // switching editors runs a full update, so changes to other documents are ignored.
+  const scheduleDiagnosticsUpdate = (changedUris: readonly Uri[]) => {
+    const active = deps.getActiveEditor();
+    if (!active) return;
+    // getDiagnostics() ignores path case on case-insensitive file systems; matching loosely
+    // costs at most one redundant update, whereas a strict match could miss one
+    const key = looseUriKey(active.document.uri);
+    if (changedUris.some((uri) => looseUriKey(uri) === key)) diagDebouncer.schedule();
+  };
 
   function dispose() {
     updateDebouncer.cancel();

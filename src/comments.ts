@@ -1,5 +1,4 @@
 import {
-  DecorationOptions,
   Range,
   TextDocument,
   TextEditor,
@@ -11,6 +10,7 @@ import {
 
 import { CommentScanConfig, readCommentScanConfig } from "./comment-config";
 import { isExcluded, ScanMatch, scanText } from "./comment-scanner";
+import { Decoration, createDecorationSetter } from "./decoration-setter";
 
 export type { ScanMatch } from "./comment-scanner";
 
@@ -26,13 +26,10 @@ export function createBetterComments() {
     backgroundColor: "transparent",
   });
   const cache = new Map<string, ScanMatch[]>();
+  const setDecorations = createDecorationSetter();
 
   // assigned by updateSettingsAndRecreate(), which runs before this factory returns
   let scanConfig!: CommentScanConfig;
-
-  // reusable option buffers (one array per tag) — reset per show to limit GC pressure
-  let perTagOpts: DecorationOptions[][] = [];
-  const clearOpts: DecorationOptions[] = [];
 
   function analyzeDocument(doc: TextDocument): void {
     // match workspace-relative paths, as workspace.findFiles does for the same globs
@@ -49,8 +46,9 @@ export function createBetterComments() {
   // renders the cached matches of editor's document into editor; whether it is the active
   // editor is the caller's concern
   function showForEditor(editor: TextEditor): void {
-    for (const arr of perTagOpts) arr.length = 0;
-    clearOpts.length = 0;
+    // setDecorations keeps these arrays, so they cannot be reused between calls
+    const perTagOpts: Decoration[][] = tagDecorators.map(() => []);
+    const clearOpts: Decoration[] = [];
 
     const matches = cache.get(editor.document.uri.toString()) ?? [];
     for (const m of matches) {
@@ -59,9 +57,9 @@ export function createBetterComments() {
     }
 
     for (let i = 0; i < tagDecorators.length; i++) {
-      editor.setDecorations(tagDecorators[i], perTagOpts[i] ?? []);
+      setDecorations(editor, tagDecorators[i], perTagOpts[i]);
     }
-    editor.setDecorations(clearBackgroundDeco, clearOpts);
+    setDecorations(editor, clearBackgroundDeco, clearOpts);
   }
 
   function removeForDocument(uri: Uri): void {
@@ -89,8 +87,6 @@ export function createBetterComments() {
         textDecoration: decoLines.length > 0 ? decoLines.join(" ") : undefined,
       });
     });
-
-    perTagOpts = tags.map(() => []);
 
     for (const doc of workspace.textDocuments) {
       analyzeDocument(doc);

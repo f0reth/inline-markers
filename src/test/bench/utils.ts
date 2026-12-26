@@ -57,3 +57,13 @@ export async function openRealisticEditor(lineCount: number): Promise<vscode.Tex
   });
   return vscode.window.showTextDocument(doc);
 }
+
+// 呼び出しごとに別のエディタとして扱われるラッパー。同一内容の再送の省略（decoration-setter.ts）は
+// エディタ単位で判定されるため、描画先は同じまま毎回再送させて送信コストを計測できる。
+export function asFreshEditor(editor: vscode.TextEditor): vscode.TextEditor {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  return {
+    document: editor.document,
+    setDecorations: editor.setDecorations.bind(editor),
+  } as unknown as vscode.TextEditor;
+}

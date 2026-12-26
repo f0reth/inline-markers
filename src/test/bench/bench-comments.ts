@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 
 import { createBetterComments } from "../../comments";
 import { BenchResult, measure, printResults } from "./stats";
-import { loadFixtureDocuments, openRealisticEditor } from "./utils";
+import { asFreshEditor, loadFixtureDocuments, openRealisticEditor } from "./utils";
 
 export async function runCommentsBench() {
   const better = createBetterComments();
@@ -25,6 +25,9 @@ export async function runCommentsBench() {
 
     results.push(
       await measure(`comments showForEditor (${lineCount} lines, ${matches} tags)`, () => {
+        better.showForEditor(asFreshEditor(editor));
+      }),
+      await measure(`comments showForEditor (${lineCount} lines, unchanged)`, () => {
         better.showForEditor(editor);
       }),
     );

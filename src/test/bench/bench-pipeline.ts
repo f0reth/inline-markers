@@ -7,7 +7,13 @@ import { createDiagnosticLine } from "../../diagnostic-line";
 import { createDiagnosticPipeline } from "../../diagnostic-pipeline";
 import { createGutterDecorators } from "../../gutter";
 import { BenchResult, measure, printResults } from "./stats";
-import { DIAG_LINE_SETTINGS, benchContext, makeDiagnostics, openRealisticEditor } from "./utils";
+import {
+  DIAG_LINE_SETTINGS,
+  asFreshEditor,
+  benchContext,
+  makeDiagnostics,
+  openRealisticEditor,
+} from "./utils";
 
 // 全体の 10% の行をブックマーク登録した状態を模す（ガター抑制ルックアップの実コストを計測）。
 function makeBookmarkedLines(lineCount: number): Set<number> {
@@ -55,12 +61,15 @@ export async function runPipelineBench() {
 
       results.push(
         await measure(`pipeline updateDiagnosticsOnly (${count} diag, ${tag})`, () => {
+          pipeline.updateDiagnosticsOnly(asFreshEditor(editor));
+        }),
+        await measure(`pipeline updateDiagnosticsOnly (${count} diag, ${tag}, unchanged)`, () => {
           pipeline.updateDiagnosticsOnly(editor);
         }),
       );
       results.push(
         await measure(`pipeline updateAll (${count} diag, ${tag})`, () => {
-          pipeline.updateAll(editor);
+          pipeline.updateAll(asFreshEditor(editor));
         }),
       );
     }
