@@ -244,6 +244,37 @@ suite("markers-tree — real bookmark line label", () => {
     assert.strictEqual(items.length, 1);
     assert.strictEqual(items[0].label, "L2: bookmark text");
   });
+
+  test("scanning an open document labels its bookmarks from the document, not the disk", async () => {
+    const doc = await vscode.workspace.openTextDocument({
+      content: "line zero\r\n  // TODO: open  \r\nlast",
+      language: "typescript",
+    });
+    const uri = doc.uri.toString();
+    const bms = [1, 2, 3].map((line) => ({ uri, line })); // line 3 is past the end
+    const provider = createMarkersTreeProvider({
+      getBookmarks: () => bms,
+      getBookmarksForUri: () => bms,
+      getScanConfig: readCommentScanConfig,
+      findFiles: () => Promise.resolve([doc.uri]),
+      readText: () => assert.fail("an open document must not be read from disk"),
+    });
+
+    const refreshed = waitForRefresh(provider);
+    provider.setVisible(true);
+    await refreshed;
+
+    const labels = provider.getChildren().map((section) =>
+      provider
+        .getChildren(section)
+        .flatMap((file) => provider.getChildren(file))
+        .map((item) => item.label),
+    );
+    assert.deepStrictEqual(labels, [
+      ["L2: // TODO: open", "L3: last", "L4: (unavailable)"],
+      ["L2: open"],
+    ]);
+  });
 });
 
 suite("markers-tree — removeComment", () => {

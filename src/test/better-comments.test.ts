@@ -65,7 +65,7 @@ suite("BetterComments — lifecycle", () => {
 });
 
 suite("BetterComments — analyzeDocument / getTagMatches", () => {
-  async function analyze(content: string, language = "typescript"): Promise<ScanMatch[]> {
+  async function analyze(content: string, language = "typescript"): Promise<readonly ScanMatch[]> {
     const bc = createBetterComments();
     const doc = await vscode.workspace.openTextDocument({ content, language });
     bc.analyzeDocument(doc);

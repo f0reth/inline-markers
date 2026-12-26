@@ -18,7 +18,8 @@ import {
 } from "vscode";
 
 import { CommentScanConfig } from "./comment-config";
-import { globToRegExp, isExcluded, scanText } from "./comment-scanner";
+import { globToRegExp, isExcluded, ScanMatch, scanText } from "./comment-scanner";
+import { scanDocument } from "./document-scan";
 import { Bookmark } from "./types";
 
 // A scanned word-tag comment, reduced to what the tree needs (the tag token drives the icon).
@@ -235,9 +236,9 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
   let unwatched = false;
   const scannedWhileDirty = new Set<string>();
 
-  function _toEntries(text: string, cfg: CommentScanConfig): CommentEntry[] {
+  function _toEntries(matches: readonly ScanMatch[], cfg: CommentScanConfig): CommentEntry[] {
     const entries: CommentEntry[] = [];
-    for (const m of scanText(text, cfg.matcher, cfg.multiline)) {
+    for (const m of matches) {
       if (!cfg.matcher.isWord[m.tagIndex]) continue; // tree lists word tags only (TODO/FIXME)
       entries.push({
         tag: cfg.matcher.tags[m.tagIndex].tag,
@@ -248,24 +249,32 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     return entries;
   }
 
-  async function _loadBookmarkUri(uri: string, text?: string): Promise<void> {
+  // source: the open document or the text already read for this file, if any
+  async function _loadBookmarkUri(uri: string, source?: TextDocument | string): Promise<void> {
     const bookmarks = getBookmarksForUri(uri);
     if (bookmarks.length === 0) {
       lineCache.delete(uri);
       return;
     }
-    if (text === undefined) {
-      const open = workspace.textDocuments.find((doc) => doc.uri.toString() === uri);
-      text = open ? open.getText() : await read(Uri.parse(uri));
-    }
-    if (text === undefined) {
+    source ??=
+      workspace.textDocuments.find((doc) => doc.uri.toString() === uri) ??
+      (await read(Uri.parse(uri)));
+    if (source === undefined) {
       lineCache.delete(uri);
       return;
     }
-    const allLines = text.split(/\r?\n/);
     const lineMap = new Map<number, string>();
-    for (const { line } of bookmarks) {
-      if (line >= 0 && line < allLines.length) lineMap.set(line, allLines[line].trim());
+    if (typeof source === "string") {
+      const allLines = source.split(/\r?\n/);
+      for (const { line } of bookmarks) {
+        if (line >= 0 && line < allLines.length) lineMap.set(line, allLines[line].trim());
+      }
+    } else {
+      // Only the bookmarked lines are fetched, not the whole text.
+      for (const { line } of bookmarks) {
+        if (line >= 0 && line < source.lineCount)
+          lineMap.set(line, source.lineAt(line).text.trim());
+      }
     }
     lineCache.set(uri, lineMap);
   }
@@ -285,13 +294,17 @@ export function createMarkersTreeProvider(deps: MarkersTreeDeps): MarkersTreePro
     if (matchesPath(path, watcherExcludes)) unwatched = true;
     if (open?.isDirty) scannedWhileDirty.add(uri);
     else scannedWhileDirty.delete(uri);
-    const text = open && !open.isClosed ? open.getText() : await read(target);
-    if (text === undefined) {
+    const source = open && !open.isClosed ? open : await read(target);
+    if (source === undefined) {
       commentCache.delete(uri);
       return;
     }
-    commentCache.set(uri, _toEntries(text, cfg)); // [] is a scanned file with no tags
-    if (bookmarkUris.delete(uri)) await _loadBookmarkUri(uri, text);
+    const matches =
+      typeof source === "string"
+        ? scanText(source, cfg.matcher, cfg.multiline)
+        : scanDocument(source, cfg);
+    commentCache.set(uri, _toEntries(matches, cfg)); // [] is a scanned file with no tags
+    if (bookmarkUris.delete(uri)) await _loadBookmarkUri(uri, source);
   }
 
   async function collectCreated(uri: string, files: Map<string, Uri>) {

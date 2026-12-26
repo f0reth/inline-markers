@@ -9,8 +9,9 @@ import {
 } from "vscode";
 
 import { CommentScanConfig, readCommentScanConfig } from "./comment-config";
-import { isExcluded, ScanMatch, scanText } from "./comment-scanner";
+import { isExcluded, ScanMatch } from "./comment-scanner";
 import { Decoration, createDecorationSetter } from "./decoration-setter";
+import { scanDocument } from "./document-scan";
 
 export type { ScanMatch } from "./comment-scanner";
 
@@ -19,13 +20,13 @@ function toRange(p: ScanMatch["range"]): Range {
 }
 
 // Decoration manager for comment tags. Owns one TextEditorDecorationType per configured tag
-// and delegates all parsing to the shared, vscode-independent comment-scanner.
+// and delegates all parsing to scanDocument, whose results the markers tree shares.
 export function createBetterComments() {
   let tagDecorators: TextEditorDecorationType[] = [];
   const clearBackgroundDeco = window.createTextEditorDecorationType({
     backgroundColor: "transparent",
   });
-  const cache = new Map<string, ScanMatch[]>();
+  const cache = new Map<string, readonly ScanMatch[]>();
   const setDecorations = createDecorationSetter();
 
   // assigned by updateSettingsAndRecreate(), which runs before this factory returns
@@ -37,10 +38,7 @@ export function createBetterComments() {
       cache.delete(doc.uri.toString());
       return;
     }
-    cache.set(
-      doc.uri.toString(),
-      scanText(doc.getText(), scanConfig.matcher, scanConfig.multiline),
-    );
+    cache.set(doc.uri.toString(), scanDocument(doc, scanConfig));
   }
 
   // renders the cached matches of editor's document into editor; whether it is the active
@@ -93,7 +91,7 @@ export function createBetterComments() {
     }
   }
 
-  function getTagMatches(uri: Uri): ScanMatch[] {
+  function getTagMatches(uri: Uri): readonly ScanMatch[] {
     return cache.get(uri.toString()) ?? [];
   }
 

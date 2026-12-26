@@ -58,12 +58,20 @@ export async function openRealisticEditor(lineCount: number): Promise<vscode.Tex
   return vscode.window.showTextDocument(doc);
 }
 
-// 呼び出しごとに別のエディタとして扱われるラッパー。同一内容の再送の省略（decoration-setter.ts）は
-// エディタ単位で判定されるため、描画先は同じまま毎回再送させて送信コストを計測できる。
+// 呼び出しごとに別の文書として扱われるラッパー。解析結果の再利用（document-scan.ts）は
+// 文書インスタンス単位で判定されるため、内容は同じまま毎回走査させて解析コストを計測できる。
+export function asFreshDocument(doc: vscode.TextDocument): vscode.TextDocument {
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+  return Object.create(doc) as vscode.TextDocument;
+}
+
+// 呼び出しごとに別のエディタ・別の文書として扱われるラッパー。同一内容の再送の省略
+// （decoration-setter.ts）はエディタ単位で判定されるため、描画先は同じまま毎回再送させて
+// 送信コストを計測できる。
 export function asFreshEditor(editor: vscode.TextEditor): vscode.TextEditor {
   // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
   return {
-    document: editor.document,
+    document: asFreshDocument(editor.document),
     setDecorations: editor.setDecorations.bind(editor),
   } as unknown as vscode.TextEditor;
 }
